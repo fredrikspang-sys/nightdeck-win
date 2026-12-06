@@ -6,7 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>Nightdeck</RootNamespace>
     <AssemblyName>Nightdeck</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>Nightdeck</Product>
     <Copyright>Copyright (c) 2026 fredrikspang-sys</Copyright>
     <ApplicationTitle>Nightdeck</ApplicationTitle>
