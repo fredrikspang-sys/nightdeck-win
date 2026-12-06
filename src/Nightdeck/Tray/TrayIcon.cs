@@ -206,43 +206,19 @@ public static class TrayIcon
 
     static IntPtr CreateAppIcon()
     {
-        const int size = 32;
-        var pixels = new byte[size * size * 4];
-        for (int y = 0; y < size; y++)
+        // Use the exe's moon-play icon so the tray matches Explorer and the window.
+        // The coloured app icon (amber on dark) stays visible on a light or dark taskbar.
+        string? path = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(path)) return IntPtr.Zero;
+        var small = new IntPtr[1];
+        var large = new IntPtr[1];
+        if (ExtractIconEx(path, 0, large, small, 1) == 0) return IntPtr.Zero;
+        if (small[0] != IntPtr.Zero)
         {
-            for (int x = 0; x < size; x++)
-            {
-                int dx = x - 15;
-                int dy = y - 15;
-                int d2 = dx * dx + dy * dy;
-                bool on = d2 <= 13 * 13;
-                byte a = on ? (byte)255 : (byte)0;
-                byte r = 0xD7, g = 0xB0, b = 0x7A;
-                int i = (y * size + x) * 4;
-                pixels[i] = (byte)(b * a / 255);
-                pixels[i + 1] = (byte)(g * a / 255);
-                pixels[i + 2] = (byte)(r * a / 255);
-                pixels[i + 3] = a;
-            }
+            if (large[0] != IntPtr.Zero) DestroyIcon(large[0]);
+            return small[0];
         }
-        var bmi = new BITMAPINFO
-        {
-            biSize = 40,
-            biWidth = size,
-            biHeight = -size,
-            biPlanes = 1,
-            biBitCount = 32,
-        };
-        IntPtr bits;
-        IntPtr color = CreateDIBSection(IntPtr.Zero, ref bmi, 0, out bits, IntPtr.Zero, 0);
-        if (color == IntPtr.Zero || bits == IntPtr.Zero) return IntPtr.Zero;
-        Marshal.Copy(pixels, 0, bits, pixels.Length);
-        IntPtr mask = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
-        var info = new ICONINFO { fIcon = 1, hbmColor = color, hbmMask = mask };
-        IntPtr icon = CreateIconIndirect(ref info);
-        DeleteObject(color);
-        if (mask != IntPtr.Zero) DeleteObject(mask);
-        return icon;
+        return large[0];
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -268,31 +244,6 @@ public static class TrayIcon
         public IntPtr hBalloonIcon;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct ICONINFO
-    {
-        public int fIcon;
-        public int xHotspot;
-        public int yHotspot;
-        public IntPtr hbmMask;
-        public IntPtr hbmColor;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct BITMAPINFO
-    {
-        public int biSize;
-        public int biWidth;
-        public int biHeight;
-        public short biPlanes;
-        public short biBitCount;
-        public int biCompression;
-        public int biSizeImage;
-        public int biXPelsPerMeter;
-        public int biYPelsPerMeter;
-        public int biClrUsed;
-        public int biClrImportant;
-    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct POINT
@@ -307,8 +258,6 @@ public static class TrayIcon
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool DestroyIcon(IntPtr handle);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    static extern IntPtr CreateIconIndirect(ref ICONINFO icon);
 
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool GetCursorPos(out POINT point);
@@ -316,12 +265,6 @@ public static class TrayIcon
     [DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr hwnd);
 
-    [DllImport("gdi32.dll", SetLastError = true)]
-    static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO bmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
-
-    [DllImport("gdi32.dll")]
-    static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitCount, IntPtr bits);
-
-    [DllImport("gdi32.dll")]
-    static extern bool DeleteObject(IntPtr handle);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
 }

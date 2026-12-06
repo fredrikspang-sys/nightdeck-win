@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Nightdeck D: Moon play — a rounded play mark with a crescent bite on the left. -->
+  <defs>
+    <clipPath id="squircle">
+      <path d="M512 0C773.6 0 896.4 0 960.2 63.8C1024 127.6 1024 250.4 1024 512C1024 773.6 1024 896.4 960.2 960.2C896.4 1024 773.6 1024 512 1024C250.4 1024 127.6 1024 63.8 960.2C0 896.4 0 773.6 0 512C0 250.4 0 127.6 63.8 63.8C127.6 0 250.4 0 512 0Z"/>
+    </clipPath>
+    <mask id="mark">
+      <path d="M448.2 287.8 A94.4 94.4 0 0 0 305.5 368.9 L305.5 655.1 A94.4 94.4 0 0 0 448.2 736.2 L688.5 593.1 A94.4 94.4 0 0 0 688.5 430.9 Z" fill="#fff"/>
+      <circle cx="211.1" cy="512" r="236" fill="#000"/>
+    </mask>
+  </defs>
+  <g clip-path="url(#squircle)">
+    <rect width="1024" height="1024" fill="#121317"/>
+    <rect width="1024" height="1024" fill="#E8964A" mask="url(#mark)"/>
+  </g>
+</svg>

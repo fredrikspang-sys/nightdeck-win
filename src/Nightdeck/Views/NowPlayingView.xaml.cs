@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -13,8 +12,6 @@ namespace Nightdeck;
 public partial class NowPlayingView : UserControl
 {
     readonly DispatcherTimer _clock;
-    readonly Dictionary<string, BitmapImage> _covers = new(StringComparer.Ordinal);
-    readonly Queue<string> _coverOrder = new();
     PlayerSession? _session;
     string _shownKey = "";
     bool _suppressSeek;
@@ -101,15 +98,23 @@ public partial class NowPlayingView : UserControl
         if (_session == null) return;
         var st = _session.Status;
         TitleText.Text = st.Title.Length == 0 ? "—" : st.Title;
-        ArtistText.Text = st.Artist;
-        AlbumText.Text = st.Album;
+        bool ytm = _session.YtmTrack;
+        LoveBtn.Visibility = ytm ? Visibility.Visible : Visibility.Collapsed;
+        if (ytm)
+        {
+            bool loved = _session.YtmLoved;
+            SetGlyph(LoveBtn, loved ? "\uEB52" : "\uEB51", loved ? "Loved" : "Love");
+            SetActive(LoveBtn, loved);
+        }
+        SetLine(ArtistText, st.Artist);
+        SetLine(AlbumText, st.Album);
         string group = _session.GroupLabel;
-        GroupText.Text = group;
-        GroupText.Visibility = group.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        SetLine(GroupText, group);
         if (AutomationProperties.GetName(GroupText) != group) AutomationProperties.SetName(GroupText, group);
-        FormatText.Text = st.Indexing > 0
+        string format = st.Indexing > 0
             ? (st.Format.Length == 0 ? "Indexing" : st.Format + "   ·   indexing")
             : st.Format;
+        SetLine(FormatText, format);
         bool playing = _session.PendingPlaying ?? st.IsPlaying;
         SetGlyph(PlayBtn, playing ? "\uE769" : "\uE768", playing ? "Pause" : "Play");
         bool shuffle = _session.PendingShuffle ?? st.Shuffle;
@@ -212,28 +217,10 @@ public partial class NowPlayingView : UserControl
     BitmapImage? CoverFor(string key, byte[] bytes)
     {
         if (key.Length == 0) key = "\0";
-        if (_covers.TryGetValue(key, out var hit)) return hit;
-        try
-        {
-            using var ms = new MemoryStream(bytes, writable: false);
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            bmp.DecodePixelWidth = 320;
-            bmp.StreamSource = ms;
-            bmp.EndInit();
-            bmp.Freeze();
-            _covers[key] = bmp;
-            _coverOrder.Enqueue(key);
-            while (_coverOrder.Count > 8)
-            {
-                string old = _coverOrder.Dequeue();
-                if (!_coverOrder.Contains(old)) _covers.Remove(old);
-            }
-            return bmp;
-        }
-        catch { return null; }
+        if (ArtCache.Get(key) is { } hit) return hit;
+        var bmp = ArtImage.Decode(bytes, 640);
+        if (bmp != null) ArtCache.Put(key, bmp);
+        return bmp;
     }
 
     void Seek_Down(object sender, MouseButtonEventArgs e) => _seeking = true;
@@ -328,6 +315,7 @@ public partial class NowPlayingView : UserControl
     }
 
     void Play_Click(object sender, RoutedEventArgs e) => _ = _session?.PlayPauseAsync();
+    void Love_Click(object sender, RoutedEventArgs e) => _ = _session?.ToggleYtmLoveAsync();
     void Stop_Click(object sender, RoutedEventArgs e)
     {
         if (_session?.CanStop != true) return;
@@ -340,4 +328,29 @@ public partial class NowPlayingView : UserControl
     void Repeat_Click(object sender, RoutedEventArgs e) => _ = _session?.CycleRepeatAsync();
     void Mute_Click(object sender, RoutedEventArgs e) => _ = _session?.ToggleMuteAsync();
     void Sleep_Click(object sender, RoutedEventArgs e) => _ = _session?.StepSleepAsync();
+
+    static void SetLine(TextBlock block, string text)
+    {
+        if (block.Text != text) block.Text = text;
+        var vis = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        if (block.Visibility != vis) block.Visibility = vis;
+    }
+
+    /// <summary>The cover is a Viewbox square in the leftover row; only the transport needs a relayout here.</summary>
+    void View_Size(object sender, SizeChangedEventArgs e) => FitButtons();
+
+    void Seek_Size(object sender, SizeChangedEventArgs e) => FitButtons();
+
+    /// <summary>
+    /// Spread the transport buttons across the seek track when it is wide enough.
+    /// When the track is tight, keep a compact cluster centered under it (never under the volume).
+    /// </summary>
+    void FitButtons()
+    {
+        if (Seek.ActualWidth <= 0) return;
+        ButtonRow.Width = double.NaN;
+        ButtonRow.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double track = Seek.ActualWidth;
+        if (track > ButtonRow.DesiredSize.Width) ButtonRow.Width = track;
+    }
 }

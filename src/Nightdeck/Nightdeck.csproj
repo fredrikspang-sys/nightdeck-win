@@ -11,6 +11,7 @@
     <Copyright>Copyright (c) 2026 fredrikspang-sys</Copyright>
     <ApplicationTitle>Nightdeck</ApplicationTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Nightdeck.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>

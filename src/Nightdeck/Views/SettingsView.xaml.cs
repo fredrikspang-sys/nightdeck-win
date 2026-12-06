@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Nightdeck.Core;
@@ -13,6 +14,8 @@ public partial class SettingsView : UserControl
     SharesPage? _shares;
     bool _sharesLoaded, _sharesBusy;
     int _sharesGen;
+    string _serviceSig = "";
+    TextBlock? _ytmInfo;
 
     public SettingsView() => InitializeComponent();
 
@@ -27,7 +30,12 @@ public partial class SettingsView : UserControl
         EndStopBox.IsChecked = s.SleepEndStop;
         TrayBox.IsChecked = s.ShowTray;
         DbBox.Text = s.DbOffset.ToString("0.##", CultureInfo.InvariantCulture);
-        session.Changed += (_, _) => UpdateShareControls();
+        session.Changed += (_, _) =>
+        {
+            UpdateShareControls();
+            UpdateStreaming();
+        };
+        UpdateStreaming();
         session.EndpointChanged += (_, _) =>
         {
             _sharesLoaded = false;
@@ -195,6 +203,145 @@ public partial class SettingsView : UserControl
         HostBox.Text = player.Host;
         PortBox.Text = player.Port.ToString(CultureInfo.InvariantCulture);
         Info.Text = player.Name + "  " + player.EndPoint;
+    }
+
+    void UpdateStreaming()
+    {
+        if (_session == null) return;
+        if (_ytmInfo != null) _ytmInfo.Text = _session.YtmWaitMessage;
+        var sig = new System.Text.StringBuilder();
+        sig.Append(_session.YoutubeMusic ? '1' : '0').Append(_session.YtmWaiting ? '1' : '0').Append('|');
+        foreach (var entry in _session.Nav)
+            sig.Append(entry.Key).Append(':').Append((int)entry.Access).Append(';');
+        string next = sig.ToString();
+        if (next == _serviceSig) return;
+        _serviceSig = next;
+        if (ServicesInfo.Text == "Refreshing…") ServicesInfo.Text = "";
+        RebuildStreaming();
+    }
+
+    void RebuildStreaming()
+    {
+        if (_session == null) return;
+        ServiceRows.Children.Clear();
+        _ytmInfo = null;
+        AddServiceBtn.IsEnabled = HasPlayer;
+        RefreshServicesBtn.IsEnabled = HasPlayer;
+        if (_session.Nav.Count == 0)
+        {
+            ServiceRows.Children.Add(Muted("Services appear when the player is connected."));
+            return;
+        }
+        AddYtmRow();
+        foreach (var entry in _session.Nav)
+        {
+            if (entry.Access == ServiceAccess.Connect)
+                AddConnect(entry);
+            else if (entry.Access == ServiceAccess.Unverified)
+                AddUnverified(entry);
+        }
+    }
+
+    void AddYtmRow()
+    {
+        if (_session == null) return;
+        bool signed = _session.YoutubeMusic;
+        bool waiting = _session.YtmWaiting;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+        row.Children.Add(Label("YouTube Music"));
+        if (signed && !waiting)
+            row.Children.Add(Muted("Signed in", new Thickness(0, 0, 8, 0)));
+        if (waiting)
+        {
+            var cancel = new Button { Content = "Cancel", Margin = new Thickness(0) };
+            cancel.Click += (_, _) => _session?.CancelYtmWait();
+            row.Children.Add(cancel);
+        }
+        else
+        {
+            string caption = signed ? "Sign out" : "Sign in";
+            var button = new Button { Content = caption, Margin = new Thickness(0), IsEnabled = _session.Client.Host.Length > 0 };
+            AutomationProperties.SetName(button, signed ? "Sign out of YouTube Music" : "Sign in to YouTube Music");
+            bool signOut = signed;
+            button.Click += async (_, _) =>
+            {
+                if (_session == null || _session.YtmWaiting) return;
+                button.IsEnabled = false;
+                try { await YtmLogin.Start(_session, signOut); }
+                catch (Exception ex)
+                {
+                    if (_ytmInfo != null) _ytmInfo.Text = ex.Message;
+                    button.IsEnabled = _session.Client.Host.Length > 0 && !_session.YtmWaiting;
+                }
+            };
+            row.Children.Add(button);
+        }
+        ServiceRows.Children.Add(row);
+        _ytmInfo = new TextBlock { Text = _session.YtmWaitMessage, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8) };
+        _ytmInfo.SetResourceReference(ForegroundProperty, "MutedBrush");
+        ServiceRows.Children.Add(_ytmInfo);
+    }
+
+    void AddConnect(ServiceEntry entry)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+        row.Children.Add(Label(entry.Title));
+        row.Children.Add(Muted("Play from the Spotify app"));
+        ServiceRows.Children.Add(row);
+    }
+
+    void AddUnverified(ServiceEntry entry)
+    {
+        if (_session == null) return;
+        string name = entry.Name;
+        string title = entry.Title;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+        row.Children.Add(Label(title));
+        row.Children.Add(Muted("Not verified", new Thickness(0, 0, 8, 0)));
+        var signIn = new Button { Content = "Sign in", Margin = new Thickness(0), IsEnabled = _session.Client.Host.Length > 0 };
+        AutomationProperties.SetName(signIn, "Sign in to " + title);
+        signIn.Click += (_, _) => OpenCredentials(name);
+        row.Children.Add(signIn);
+        ServiceRows.Children.Add(row);
+    }
+
+    TextBlock Label(string text)
+        => new() { Text = text, Width = 150, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 8, 0) };
+
+    TextBlock Muted(string text, Thickness? margin = null)
+    {
+        var block = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = margin ?? new Thickness(0), TextWrapping = TextWrapping.Wrap };
+        block.SetResourceReference(ForegroundProperty, "MutedBrush");
+        return block;
+    }
+
+    void AddService_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session == null) return;
+        try
+        {
+            string url = ServiceSignIn.ServicesUrl(_session.Client.Host, _session.CredentialsPort, _session.ManagePath);
+            ServiceBrowser.Open(url);
+            ServicesInfo.Text = "Finish adding the service in your browser, then press Refresh or come back to this window.";
+        }
+        catch (Exception ex) { ServicesInfo.Text = ex.Message; }
+    }
+
+    void RefreshServices_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session == null) return;
+        ServicesInfo.Text = "Refreshing…";
+        _session.ReloadServices();
+    }
+
+    void OpenCredentials(string name)
+    {
+        if (_session == null) return;
+        try
+        {
+            ServiceBrowser.Open(ServiceSignIn.CredentialsUrl(_session.Client.Host, _session.CredentialsPort, name));
+        }
+        catch (Exception ex) { Info.Text = ex.Message; }
     }
 
     void Discover_Click(object sender, RoutedEventArgs e) => _ = DiscoverAsync();

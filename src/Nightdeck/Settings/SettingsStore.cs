@@ -6,8 +6,15 @@ namespace Nightdeck;
 
 public static class SettingsStore
 {
-    public static string FilePath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nightdeck", "config");
+    /// <summary>NIGHTDECK_CONFIG overrides the path. For testing.</summary>
+    public static string FilePath { get; } = ConfigPath();
+
+    static string ConfigPath()
+    {
+        string env = Environment.GetEnvironmentVariable("NIGHTDECK_CONFIG") ?? "";
+        if (env.Trim().Length > 0) return env.Trim();
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nightdeck", "config");
+    }
 
     public static AppSettings Load()
     {
@@ -39,6 +46,12 @@ public static class SettingsStore
                 case "db_offset":
                     if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double db)) s.DbOffset = db;
                     break;
+                case "window_left": s.WindowLeft = Num(value, double.NaN); break;
+                case "window_top": s.WindowTop = Num(value, double.NaN); break;
+                case "window_width": s.WindowWidth = Num(value, 0); break;
+                case "window_height": s.WindowHeight = Num(value, 0); break;
+                case "window_max": s.WindowMaximized = IsOn(value); break;
+                case "split": s.Split = Num(value, 0); break;
                 case "manual":
                     if (value.Length > 0) s.ManualPlayers.Add(value);
                     break;
@@ -62,6 +75,15 @@ public static class SettingsStore
             "tray = " + (s.ShowTray ? "on" : "off"),
             "db_offset = " + s.DbOffset.ToString("0.##", CultureInfo.InvariantCulture),
         };
+        if (s.WindowWidth > 0 && s.WindowHeight > 0 && !double.IsNaN(s.WindowLeft) && !double.IsNaN(s.WindowTop))
+        {
+            lines.Add("window_left = " + s.WindowLeft.ToString("0", CultureInfo.InvariantCulture));
+            lines.Add("window_top = " + s.WindowTop.ToString("0", CultureInfo.InvariantCulture));
+            lines.Add("window_width = " + s.WindowWidth.ToString("0", CultureInfo.InvariantCulture));
+            lines.Add("window_height = " + s.WindowHeight.ToString("0", CultureInfo.InvariantCulture));
+            lines.Add("window_max = " + (s.WindowMaximized ? "on" : "off"));
+        }
+        if (s.Split > 0) lines.Add("split = " + s.Split.ToString("0.###", CultureInfo.InvariantCulture));
         foreach (string manual in s.ManualPlayers)
         {
             string value = manual.Trim();
@@ -69,6 +91,9 @@ public static class SettingsStore
         }
         File.WriteAllLines(FilePath, lines);
     }
+
+    static double Num(string value, double fallback)
+        => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && double.IsFinite(d) ? d : fallback;
 
     static bool IsOn(string value)
         => value.Equals("on", StringComparison.OrdinalIgnoreCase)

@@ -64,21 +64,21 @@ static class DiscoveryTests
 
     static void InterfaceRules()
     {
-        TestHarness.Check(!MdnsDiscovery.IsUsableLocal(IPAddress.Parse("169.254.1.7")), "link-local adapter is not used for mDNS");
+        TestHarness.Check(!MdnsDiscovery.IsUsableLocal(IPAddress.Parse("169.254.39.107")), "link-local adapter is not used for mDNS");
         TestHarness.Check(!MdnsDiscovery.IsUsableLocal(IPAddress.Loopback), "loopback is not used for mDNS");
-        TestHarness.Check(MdnsDiscovery.IsUsableLocal(IPAddress.Parse("192.168.1.20")), "LAN address is used for mDNS");
+        TestHarness.Check(MdnsDiscovery.IsUsableLocal(IPAddress.Parse("192.168.1.120")), "LAN address is used for mDNS");
         TestHarness.Check(MdnsDiscovery.MulticastInterfaces().All(MdnsDiscovery.IsUsableLocal), "every multicast interface is usable");
 
-        TestHarness.Check(SubnetScan.IsPrivateLan(IPAddress.Parse("192.168.1.20")), "192.168/16 is LAN");
+        TestHarness.Check(SubnetScan.IsPrivateLan(IPAddress.Parse("192.168.1.120")), "192.168/16 is LAN");
         TestHarness.Check(SubnetScan.IsPrivateLan(IPAddress.Parse("172.20.0.5")), "172.16/12 is LAN");
-        TestHarness.Check(!SubnetScan.IsPrivateLan(IPAddress.Parse("100.64.0.10")), "Tailscale CGNAT is not scanned");
+        TestHarness.Check(!SubnetScan.IsPrivateLan(IPAddress.Parse("100.105.1.41")), "Tailscale CGNAT is not scanned");
         TestHarness.Check(!SubnetScan.IsPrivateLan(IPAddress.Parse("8.8.8.8")), "public address is not scanned");
 
-        var hosts = SubnetScan.HostsIn24(IPAddress.Parse("192.168.1.20"));
+        var hosts = SubnetScan.HostsIn24(IPAddress.Parse("192.168.1.120"));
         TestHarness.Equal(hosts.Count, 253, "/24 host count without self");
         TestHarness.Equal(hosts[0].ToString(), "192.168.1.1", "/24 first host");
         TestHarness.Equal(hosts[^1].ToString(), "192.168.1.254", "/24 last host");
-        TestHarness.Check(!hosts.Any(h => h.ToString() == "192.168.1.20"), "/24 skips own address");
+        TestHarness.Check(!hosts.Any(h => h.ToString() == "192.168.1.120"), "/24 skips own address");
     }
 
     static void UnicastResponder()

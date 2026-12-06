@@ -31,8 +31,12 @@ public interface IBluOsClient : IAsyncDisposable
     /// <summary>Follows nextKey. Stops on a repeated key or after <paramref name="maxPages"/>.</summary>
     Task<IReadOnlyList<BrowseItem>> BrowseAllAsync(string key, string? query = null, int maxPages = 200, CancellationToken ct = default);
 
-    /// <summary>GET a player-supplied path such as /Add?... or /Load?... or an absolute URL.</summary>
-    Task SendPathAsync(string pathOrAbsoluteUrl, CancellationToken ct = default);
+    /// <summary>
+    /// GET a player-supplied path such as /Add?... or /Load?... or an absolute URL. uiService is the service
+    /// whose screen the link came from. /ui/prf links often carry no service= of their own, and the player
+    /// then falls back to whatever is playing, so a track from YouTube Music would not start over a Library song.
+    /// </summary>
+    Task SendPathAsync(string pathOrAbsoluteUrl, CancellationToken ct = default, string? uiService = null);
 
     Task PlayAsync(CancellationToken ct = default);
     Task PauseToggleAsync(CancellationToken ct = default);
@@ -103,4 +107,31 @@ public interface IBluOsClient : IAsyncDisposable
 
     /// <summary>POSTs the remove form (PATH=on for each share plus the submit field) to the page's form action.</summary>
     Task RemoveNetworkSharesAsync(SharesPage page, IEnumerable<string> sharePaths, CancellationToken ct = default);
+
+    /// <summary>GET /Services?schemaVersion=36. YouTube Music is present when a service id or name is YTM.</summary>
+    Task<ServiceCatalog> GetServicesAsync(CancellationToken ct = default);
+
+    /// <summary>GET a player path that returns a YTM &lt;screen&gt; (or a search result list).</summary>
+    Task<YtmScreen> GetYtmScreenAsync(string path, CancellationToken ct = default);
+
+    /// <summary>Same as <see cref="GetYtmScreenAsync(string, CancellationToken)"/>, using the catalog service to open items that have no action.</summary>
+    Task<YtmScreen> GetYtmScreenAsync(string path, MusicService? service, CancellationToken ct = default);
+
+    /// <summary>
+    /// Search YouTube Music. category is topresults, songs, albums, artists, or playlists.
+    /// The query uses parameterName (from the service or screen) and is sent only for this call.
+    /// </summary>
+    Task<YtmScreen> SearchYtmAsync(string category, string expr, string parameterName, CancellationToken ct = default);
+
+    /// <summary>
+    /// Search one service using /ui/Search?forService=, then the catalog path and /RadioBrowse.
+    /// A 404 or an empty page tries the next path.
+    /// </summary>
+    Task<YtmScreen> SearchServiceAsync(MusicService service, string expr, CancellationToken ct = default);
+
+    /// <summary>
+    /// GET /Services until YouTube Music presence matches <paramref name="signedIn"/>, or the timeout elapses.
+    /// Null on timeout. The caller chooses the interval; this does not start a timer of its own.
+    /// </summary>
+    Task<ServiceCatalog?> WaitForYoutubeMusicAsync(bool signedIn, TimeSpan interval, TimeSpan timeout, CancellationToken ct = default);
 }

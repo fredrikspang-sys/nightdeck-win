@@ -48,8 +48,11 @@ public sealed class PlayerStatus
     public string PlaylistId { get; init; } = "";
     public string Format { get; init; } = "";
     public string File { get; init; } = "";
+    public string SongId { get; init; } = "";
     public string StreamUrl { get; init; } = "";
     public string Service { get; init; } = "";
+    /// <summary>From isFavourite, or the love action state when isFavourite is absent.</summary>
+    public bool Favourite { get; init; }
     public bool Shuffle { get; init; }
     public int Repeat { get; init; } = -1;
     public bool Mute { get; init; }
@@ -69,6 +72,7 @@ public sealed class BrowseItem
     public string ContextMenuKey { get; init; } = "";
     public string PlayUrl { get; init; } = "";
     public string ActionUrl { get; init; } = "";
+    public string Image { get; init; } = "";
 
     public bool IsTrack => string.Equals(Type, "track", StringComparison.OrdinalIgnoreCase);
     public bool IsContainer => BrowseKey.Length > 0 && !IsTrack;
@@ -150,6 +154,15 @@ public sealed class AppSettings
     public bool ShowTray { get; set; } = true;
     public double DbOffset { get; set; }
 
+    /// <summary>Last window bounds (normal state) and the left pane's share of the split. NaN or 0 means not saved yet.</summary>
+    public double WindowLeft { get; set; } = double.NaN;
+    public double WindowTop { get; set; } = double.NaN;
+    public double WindowWidth { get; set; }
+    public double WindowHeight { get; set; }
+    public bool WindowMaximized { get; set; }
+    public double Split { get; set; }
+
     /// <summary>Extra players typed by the user, each "host" or "host:port". The active player stays Host/Port.</summary>
     public List<string> ManualPlayers { get; set; } = [];
+
 }

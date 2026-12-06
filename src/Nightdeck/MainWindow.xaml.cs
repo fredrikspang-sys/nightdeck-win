@@ -1,10 +1,13 @@
+using System.IO;
 using System.ComponentModel;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using Nightdeck.Core;
 
 namespace Nightdeck;
@@ -21,15 +24,18 @@ public partial class MainWindow : Window
     {
         _session = session;
         InitializeComponent();
+        RestoreLayout(session.Settings);
         FitToWorkArea();
         PlayerPopup.Closed += (_, _) => _popupClosed = Environment.TickCount64;
         Now.Attach(session);
         Library.Attach(session);
         Queue.Attach(session);
         Playlists.Attach(session);
+        Streaming.Attach(session);
         Settings.Attach(session);
         session.Changed += (_, _) => OnSession();
         session.EndpointChanged += (_, _) => SeedPlayers();
+        Activated += (_, _) => { if (_session.Connected) _session.ReloadServices(); };
         SeedPlayers();
         RefreshChrome();
     }
@@ -67,12 +73,56 @@ public partial class MainWindow : Window
                 : endpoint;
         }
         StatusLine.Text = _session.Message;
+        SyncStreaming();
         string playerName = _session.Connected ? "Players, " + Conn.Text : "Players, not connected";
         if (AutomationProperties.GetName(PlayerButton) != playerName)
             AutomationProperties.SetName(PlayerButton, playerName);
     }
 
+    void SyncStreaming()
+    {
+        string open = _session.TakeOpenRequest();
+        if (open.Length > 0) StreamingTab.IsSelected = true;
+        Streaming.Sync(open);
+    }
+
     /// <summary>Keep the default 1120×740 inside the work area, including at 150% on a 1080p screen.</summary>
+    /// <summary>Puts the window and the pane split back where they were. A saved position that is off every screen is ignored.</summary>
+    void RestoreLayout(AppSettings s)
+    {
+        if (s.Split is > 0.15 and < 0.85)
+        {
+            LeftCol.Width = new GridLength(s.Split, GridUnitType.Star);
+            RightCol.Width = new GridLength(1 - s.Split, GridUnitType.Star);
+        }
+        if (s.WindowWidth < MinWidth || s.WindowHeight < MinHeight || double.IsNaN(s.WindowLeft) || double.IsNaN(s.WindowTop)) return;
+        var screens = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        if (!screens.IntersectsWith(new Rect(s.WindowLeft, s.WindowTop, s.WindowWidth, 48))) return;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = s.WindowLeft;
+        Top = s.WindowTop;
+        Width = s.WindowWidth;
+        Height = s.WindowHeight;
+        if (s.WindowMaximized) WindowState = WindowState.Maximized;
+    }
+
+    void RememberLayout()
+    {
+        var s = _session.Settings;
+        var r = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+        if (r.Width > 0 && r.Height > 0 && !double.IsNaN(r.Left) && !double.IsNaN(r.Top))
+        {
+            s.WindowLeft = r.Left;
+            s.WindowTop = r.Top;
+            s.WindowWidth = r.Width;
+            s.WindowHeight = r.Height;
+        }
+        s.WindowMaximized = WindowState == WindowState.Maximized;
+        double left = LeftCol.ActualWidth, right = RightCol.ActualWidth;
+        if (left > 0 && right > 0) s.Split = left / (left + right);
+        try { SettingsStore.Save(s); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
     void FitToWorkArea()
     {
         var area = SystemParameters.WorkArea;
@@ -225,6 +275,12 @@ public partial class MainWindow : Window
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+        if (!e.Handled && e.Key is (Key.Up or Key.Down) && _session.Connected && ArrowsAreFree(e.OriginalSource as DependencyObject))
+        {
+            _ = _session.StepVolumeAsync(e.Key == Key.Up ? 1 : -1);
+            e.Handled = true;
+            return;
+        }
         if (e.Handled || e.IsRepeat || e.OriginalSource is TextBox or ButtonBase) return;
         switch (e.Key)
         {
@@ -250,8 +306,17 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Up/Down change volume unless focus is in a control that uses arrows itself (text, lists, combo boxes, sliders, tabs).</summary>
+    static bool ArrowsAreFree(DependencyObject? d)
+    {
+        for (; d != null; d = d is Visual ? VisualTreeHelper.GetParent(d) ?? LogicalTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            if (d is TextBoxBase or PasswordBox or RangeBase or ComboBox or ComboBoxItem or ListBox or ListBoxItem or TabItem) return false;
+        return true;
+    }
+
     protected override void OnClosing(CancelEventArgs e)
     {
+        RememberLayout();
         if (TrayIcon.Enabled && !TrayIcon.QuitRequested)
         {
             e.Cancel = true;

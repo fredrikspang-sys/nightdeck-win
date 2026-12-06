@@ -4,4 +4,7 @@
     <RootNamespace>Nightdeck.Mock</RootNamespace>
     <AssemblyName>Nightdeck.Mock</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Fixtures\*.xml" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

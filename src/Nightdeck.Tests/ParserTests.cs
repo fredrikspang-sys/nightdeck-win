@@ -78,7 +78,7 @@ static class ParserTests
 
         var browse = BluOsXml.ParseBrowse("""
             <browse serviceName="Library" searchKey="LocalMusic:Search" nextKey="NEXT:A:3" type="menu">
-              <item type="album" text="Abbey" text2="Beatles" browseKey="ALB:1" contextMenuKey="CMA:1" playURL="/Add?playnow=1&amp;album=1"/>
+              <item type="album" text="Abbey" text2="Beatles" browseKey="ALB:1" contextMenuKey="CMA:1" playURL="/Add?playnow=1&amp;album=1" image="/Artwork?service=LocalMusic&amp;c=1"/>
             </browse>
             """);
         TestHarness.Equal(browse.ServiceName, "Library", "serviceName");
@@ -88,6 +88,7 @@ static class ParserTests
         TestHarness.Equal(browse.Items[0].PlayUrl, "/Add?playnow=1&album=1", "playURL decoded");
         TestHarness.Equal(browse.Items[0].Text2, "Beatles", "text2");
         TestHarness.Check(browse.Items[0].IsContainer, "album is a container");
+        TestHarness.Equal(browse.Items[0].Image, "/Artwork?service=LocalMusic&c=1", "image");
 
         var presets = BluOsXml.ParsePresets("""<presets prid="0"><preset id="1" name="Radio One" url="x"/></presets>""");
         TestHarness.Equal(presets.Count, 1, "one preset");

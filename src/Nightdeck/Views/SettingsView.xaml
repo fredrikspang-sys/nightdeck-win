@@ -25,6 +25,18 @@
           </ListBox.ItemTemplate>
         </ListBox>
 
+        <TextBlock Text="Streaming services" FontWeight="SemiBold" Margin="0,8,0,4"/>
+        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"
+                   Text="Sign-in opens on the player, in your browser. Nightdeck does not see the password."/>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+          <Button x:Name="AddServiceBtn" Content="Add service…" Click="AddService_Click"
+                  ToolTip="Legg til tjeneste…" AutomationProperties.Name="Add service"/>
+          <Button x:Name="RefreshServicesBtn" Content="Refresh" Click="RefreshServices_Click" Margin="8,0,0,0"
+                  AutomationProperties.Name="Refresh streaming services"/>
+        </StackPanel>
+        <TextBlock x:Name="ServicesInfo" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"/>
+        <StackPanel x:Name="ServiceRows" Margin="0,0,0,12"/>
+
         <TextBlock Text="Sleep" FontWeight="SemiBold" Margin="0,4,0,8"/>
         <CheckBox x:Name="FadeBox" Content="Fade volume when the sleep timer ends"/>
         <TextBlock Text="Fade length (seconds)" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0"/>

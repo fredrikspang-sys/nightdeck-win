@@ -18,6 +18,7 @@ public sealed class BluOsClient : IBluOsClient
         {
             ConnectTimeout = TimeSpan.FromSeconds(5),
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
         };
         _http = new HttpClient(_handler) { Timeout = Timeout.InfiniteTimeSpan };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("Nightdeck/1.1.0");
@@ -27,6 +28,7 @@ public sealed class BluOsClient : IBluOsClient
             ConnectTimeout = TimeSpan.FromSeconds(5),
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
         };
         _settingsHttp = new HttpClient(_settingsHandler) { Timeout = Timeout.InfiniteTimeSpan };
         _settingsHttp.DefaultRequestHeaders.UserAgent.ParseAdd("Nightdeck/1.1.0");
@@ -93,8 +95,8 @@ public sealed class BluOsClient : IBluOsClient
         return all;
     }
 
-    public Task SendPathAsync(string pathOrAbsoluteUrl, CancellationToken ct = default)
-        => Send(pathOrAbsoluteUrl, ct);
+    public Task SendPathAsync(string pathOrAbsoluteUrl, CancellationToken ct = default, string? uiService = null)
+        => Send(pathOrAbsoluteUrl, ct, BluOsXml.IsSlowPlayback(pathOrAbsoluteUrl) ? BluOsXml.PlaybackDeadlineSeconds : 8, uiService);
 
     public Task PlayAsync(CancellationToken ct = default) => Send("/Play", ct);
     public Task PauseToggleAsync(CancellationToken ct = default) => Send("/Pause?toggle=1", ct);
@@ -147,6 +149,88 @@ public sealed class BluOsClient : IBluOsClient
         => Slave("/RemoveSlave", host, port, ct);
 
     public Task ReindexAsync(CancellationToken ct = default) => Send("/Reindex", ct);
+
+    public async Task<ServiceCatalog> GetServicesAsync(CancellationToken ct = default)
+        => BluOsXml.ParseServices(await Xml("/Services?schemaVersion=36", ct).ConfigureAwait(false));
+
+    public Task<YtmScreen> GetYtmScreenAsync(string path, CancellationToken ct = default)
+        => GetYtmScreenAsync(path, null, ct);
+
+    public async Task<YtmScreen> GetYtmScreenAsync(string path, MusicService? service, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(path)) throw new BluOsException("empty path");
+        return BluOsXml.ParseYtmScreen(await Xml(path.Trim(), ct, 20, uiService: service?.Name).ConfigureAwait(false), service);
+    }
+
+    public async Task<YtmScreen> SearchYtmAsync(string category, string expr, string parameterName, CancellationToken ct = default)
+    {
+        string param = string.IsNullOrWhiteSpace(parameterName) ? "expr" : parameterName.Trim();
+        string q = "service=YTM&" + Enc(param) + "=" + Enc(expr ?? "");
+        string path = (category ?? "").Trim().ToLowerInvariant() switch
+        {
+            "songs" => "/Songs?" + q,
+            "albums" => "/Albums?" + q,
+            "artists" => "/Artists?" + q,
+            "playlists" => "/Playlists?" + q,
+            _ => "/RadioBrowse?c=topresults&" + q,
+        };
+        return BluOsXml.ParseYtmScreen(await Xml(path, ct, 20).ConfigureAwait(false));
+    }
+
+    /// <summary>How long to wait before retrying a canceled /ui/Search (the official app hits this often).</summary>
+    public static readonly TimeSpan SearchRetryDelay = TimeSpan.FromMilliseconds(300);
+
+    public Task<YtmScreen> SearchServiceAsync(MusicService service, string expr, CancellationToken ct = default)
+        => SearchServiceAsync(service, expr, null, ct);
+
+    /// <summary>
+    /// Tries /ui/Search?forService= first (the official app), then the catalog path and /RadioBrowse.
+    /// A failure or an empty page continues. An infoPanel "context canceled" is retried once after
+    /// <see cref="SearchRetryDelay"/>, then shown. The last empty page is returned when every attempt was empty.
+    /// </summary>
+    public async Task<YtmScreen> SearchServiceAsync(
+        MusicService service,
+        string expr,
+        Func<string, CancellationToken, Task<YtmScreen>>? fetch,
+        CancellationToken ct = default)
+    {
+        if (service == null) throw new BluOsException("No search");
+        var attempts = BluOsXml.SearchAttempts(service, expr ?? "");
+        if (attempts.Count == 0) throw new BluOsException("No search for " + (service.DisplayName.Length > 0 ? service.DisplayName : service.Name));
+        fetch ??= (path, token) => GetYtmScreenAsync(path, token);
+        YtmScreen? empty = null;
+        BluOsException? last = null;
+        foreach (string path in attempts)
+        {
+            try
+            {
+                var screen = await fetch(path, ct).ConfigureAwait(false);
+                if (BluOsXml.IsCanceledSearch(screen))
+                {
+                    await Task.Delay(SearchRetryDelay, ct).ConfigureAwait(false);
+                    screen = await fetch(path, ct).ConfigureAwait(false);
+                    if (BluOsXml.IsCanceledSearch(screen)) return screen;
+                }
+                if (!IsBlank(screen)) return screen;
+                empty = screen;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (BluOsException ex) { last = ex; }
+        }
+        if (empty != null) return empty;
+        throw last ?? new BluOsException("Search failed");
+    }
+
+    static bool IsBlank(YtmScreen screen)
+    {
+        if (screen.Tracks.Count > 0) return false;
+        foreach (var row in screen.Rows)
+            if (row.Items.Count > 0 || row.BrowseUri.Length > 0) return false;
+        return screen.Header == null || screen.Header.Buttons.Count == 0;
+    }
+
+    public Task<ServiceCatalog?> WaitForYoutubeMusicAsync(bool signedIn, TimeSpan interval, TimeSpan timeout, CancellationToken ct = default)
+        => ServicePoll.UntilAsync(GetServicesAsync, cat => cat.YoutubeMusic == signedIn, interval, timeout, null, null, ct);
 
     public async Task<SharesPage> GetNetworkSharesAsync(CancellationToken ct = default)
     {
@@ -349,24 +433,25 @@ public sealed class BluOsClient : IBluOsClient
         return Send(path + "?slave=" + Enc(host) + "&port=" + port.ToString(), ct);
     }
 
-    async Task Send(string path, CancellationToken ct)
+    async Task Send(string path, CancellationToken ct, int seconds = 8, string? uiService = null)
     {
-        BluOsXml.EnsureOk(await Xml(path, ct).ConfigureAwait(false));
+        BluOsXml.EnsureOk(await Xml(path, ct, seconds, uiService: uiService).ConfigureAwait(false));
     }
 
-    async Task<string> Xml(string path, CancellationToken ct, int seconds = 8, int maxBytes = 8_000_000)
+    async Task<string> Xml(string path, CancellationToken ct, int seconds = 8, int maxBytes = 8_000_000, string? uiService = null)
     {
-        var bytes = await Fetch(path, ct, seconds, maxBytes, nullOn404: false).ConfigureAwait(false);
+        var bytes = await Fetch(path, ct, seconds, maxBytes, nullOn404: false, uiService).ConfigureAwait(false);
         return BluOsXml.Decode(bytes);
     }
 
-    async Task<byte[]?> Fetch(string path, CancellationToken ct, int seconds, int maxBytes, bool nullOn404)
+    async Task<byte[]?> Fetch(string path, CancellationToken ct, int seconds, int maxBytes, bool nullOn404, string? uiService = null)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, seconds)));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, Absolute(path));
+            if (path.StartsWith("/ui/", StringComparison.Ordinal)) AddUiHeaders(req, path, uiService);
             using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
             if (nullOn404 && resp.StatusCode == HttpStatusCode.NotFound) return null;
             await using var stream = await resp.Content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
@@ -394,6 +479,26 @@ public sealed class BluOsClient : IBluOsClient
         catch (Exception ex) { throw new BluOsException(ex.Message); }
     }
 
+    /// <summary>
+    /// The official app's /ui/* headers. Without them the player answers a flat title list, one small
+    /// thumbnail per section, instead of shelves. x-sovi-ui-context is a UI hint ({"v":1,"Ss":"service"}), not a credential.
+    /// </summary>
+    internal static void AddUiHeaders(HttpRequestMessage req, string path, string? uiService = null)
+    {
+        req.Headers.TryAddWithoutValidation("x-sovi-ui-schema-version", "7");
+        req.Headers.TryAddWithoutValidation("x-sovi-schema-version", "35");
+        string tz = TimeZoneInfo.Local.Id;
+        if (!tz.Contains('/') && TimeZoneInfo.TryConvertWindowsIdToIanaId(tz, out string? iana)) tz = iana;
+        if (tz.Contains('/') || tz == "UTC") req.Headers.TryAddWithoutValidation("x-sovi-tz", tz);
+        var m = Regex.Match(path, @"[?&]service=([^&]*)");
+        string service = m.Success ? Uri.UnescapeDataString(m.Groups[1].Value.Replace('+', ' ')) : (uiService ?? "");
+        if (service.Length > 0)
+        {
+            string json = "{\"v\":1,\"Ss\":" + System.Text.Json.JsonSerializer.Serialize(service) + "}";
+            req.Headers.TryAddWithoutValidation("x-sovi-ui-context", Convert.ToBase64String(Encoding.UTF8.GetBytes(json)));
+        }
+    }
+
     string Absolute(string path)
     {
         if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -402,19 +507,7 @@ public sealed class BluOsClient : IBluOsClient
         return "http://" + Host + ":" + Port + path;
     }
 
-    static string Enc(string s)
-    {
-        var bytes = Encoding.UTF8.GetBytes(s);
-        var sb = new StringBuilder(bytes.Length * 3);
-        foreach (byte c in bytes)
-        {
-            if (c is (>= (byte)'a' and <= (byte)'z') or (>= (byte)'A' and <= (byte)'Z') or (>= (byte)'0' and <= (byte)'9') or (byte)'_' or (byte)'.' or (byte)'-' or (byte)'~')
-                sb.Append((char)c);
-            else if (c == (byte)' ') sb.Append('+');
-            else sb.Append('%').Append(c.ToString("X2"));
-        }
-        return sb.ToString();
-    }
+    static string Enc(string s) => BluOsXml.QueryEncode(s);
 
     sealed class Counter { public int N; }
 }

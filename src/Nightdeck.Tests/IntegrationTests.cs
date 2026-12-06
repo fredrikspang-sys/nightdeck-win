@@ -24,9 +24,9 @@ static class IntegrationTests
             var root = await client.BrowseAsync(BluOs.LibraryRoot);
             TestHarness.Equal(root.SearchKey, "LocalMusic:Search", "library search key");
             var artists = root.Items.First(i => i.Text == "Artists");
-            var artistList = await client.BrowseAsync(artists.BrowseKey);
-            TestHarness.Check(artistList.Items.Count >= 8, "artists listed");
-            var albums = await client.BrowseAsync(artistList.Items[0].BrowseKey);
+            var artistList = await LibraryList.CollectAsync(client, artists.BrowseKey);
+            TestHarness.Check(artistList.Count >= 8, "artists listed");
+            var albums = await client.BrowseAsync(artistList[0].BrowseKey);
             TestHarness.Check(albums.Items.Count > 0 && albums.Items[0].IsContainer, "artist opens an album");
             var tracks = await client.BrowseAsync(albums.Items[0].BrowseKey);
             TestHarness.Check(tracks.Items.Count > 0 && tracks.Items[0].IsTrack, "album opens tracks");

@@ -6,7 +6,7 @@ using System.Xml.Linq;
 
 namespace Nightdeck.Core;
 
-public static class BluOsXml
+public static partial class BluOsXml
 {
     public static PlayerStatus ParseStatus(string xml)
     {
@@ -40,8 +40,10 @@ public static class BluOsXml
             PlaylistId = Child(root, "pid"),
             Format = format,
             File = Child(root, "fn"),
+            SongId = Child(root, "songid"),
             StreamUrl = Child(root, "streamUrl"),
             Service = Child(root, "service"),
+            Favourite = Favourite(root),
             Shuffle = Child(root, "shuffle") == "1",
             Repeat = repeat,
             Mute = Child(root, "mute") == "1",
@@ -113,6 +115,7 @@ public static class BluOsXml
                 ContextMenuKey = Attr(el, "contextMenuKey"),
                 PlayUrl = Attr(el, "playURL"),
                 ActionUrl = Attr(el, "actionURL"),
+                Image = Attr(el, "image"),
             });
         }
         return new BrowseResult
@@ -163,11 +166,7 @@ public static class BluOsXml
     static XElement Require(string xml, string name)
     {
         var root = Load(xml);
-        if (root.Name.LocalName == "error")
-        {
-            string detail = Child(root, "detail");
-            throw new BluOsException(detail.Length == 0 ? "error" : detail);
-        }
+        if (root.Name.LocalName == "error") throw new BluOsException(ErrorText(root));
         if (root.Name.LocalName != name)
             throw new BluOsException(name + ": " + root.Name.LocalName);
         return root;
@@ -190,8 +189,29 @@ public static class BluOsXml
     {
         var root = Load(xml);
         if (root.Name.LocalName != "error") return;
+        throw new BluOsException(ErrorText(root));
+    }
+
+    /// <summary>detail, then message, so a player &lt;error&gt;&lt;message&gt; is shown as written.</summary>
+    internal static string ErrorText(XElement root)
+    {
         string detail = Child(root, "detail");
-        throw new BluOsException(detail.Length == 0 ? "error" : detail);
+        if (detail.Length == 0) detail = Child(root, "message");
+        detail = detail.Trim();
+        return detail.Length == 0 ? "error" : detail;
+    }
+
+    static bool Favourite(XElement root)
+    {
+        string text = Child(root, "isFavourite");
+        if (text.Length > 0) return text == "1";
+        foreach (var el in root.Descendants())
+        {
+            if (el.Name.LocalName != "action") continue;
+            if (!string.Equals(Attr(el, "name"), "love", StringComparison.OrdinalIgnoreCase)) continue;
+            return Attr(el, "state") == "1";
+        }
+        return false;
     }
 
     internal static XElement Load(string xml)

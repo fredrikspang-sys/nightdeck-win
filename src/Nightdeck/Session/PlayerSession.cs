@@ -22,6 +22,11 @@ public sealed class PlayerSession : IDisposable
     int _owedLevel = int.MinValue;
     int _groupEpoch;
     int _groupRev;
+    int _servicesGen;
+    int _ytmGen;
+    string _openRequest = "";
+    int _volSteps;
+    CancellationTokenSource? _ytmCts;
     string _coverKey = "";
     byte[]? _coverBytes;
     bool _disposed;
@@ -59,6 +64,28 @@ public sealed class PlayerSession : IDisposable
     public bool? PendingShuffle { get; private set; }
     public int? PendingRepeat { get; private set; }
     public bool? PendingPlaying { get; private set; }
+    public bool? PendingFavourite { get; private set; }
+
+    public bool YoutubeMusic { get; private set; }
+    public string YtmSearchParameter { get; private set; } = "expr";
+    public string YtmSearchPrompt { get; private set; } = "Search YouTube Music...";
+    public bool YtmWaiting { get; private set; }
+    public string YtmWaitMessage { get; private set; } = "";
+    /// <summary>Port of the player's credentials page. 80 on a player; tests can point this at a mock.</summary>
+    public int CredentialsPort { get; set; } = 80;
+    /// <summary>Root url from /Services, used to open the Music Services page.</summary>
+    public string ManagePath { get; private set; } = "";
+    public IReadOnlyList<ServiceEntry> Nav { get; private set; } = [];
+    readonly HashSet<string> _browseAnyway = new(StringComparer.Ordinal);
+
+    public bool MayBrowse(string name)
+        => name.Length > 0 && _browseAnyway.Contains(name);
+
+    public void AllowBrowse(string name)
+    {
+        if (name.Length == 0 || !_browseAnyway.Add(name)) return;
+        Raise();
+    }
 
     double _secs;
     DateTime _secsAt = DateTime.UtcNow;
@@ -315,12 +342,24 @@ public sealed class PlayerSession : IDisposable
         _secsAt = DateTime.UtcNow;
     });
 
-    public Task SetVolumeAsync(int level) => Run(async () =>
+    public Task SetVolumeAsync(int level) => ChangeVolumeAsync(_ => level);
+
+    /// <summary>Arrow keys: one step per press or auto-repeat. Steps queued behind a slow /Volume collapse into one call.</summary>
+    public Task StepVolumeAsync(int delta)
     {
-        if (!Connected) return;
-        int clamped = Math.Clamp(level, 0, 100);
-        if (Status.Volume < 0 && PendingVolume == null) return;
+        Interlocked.Add(ref _volSteps, delta);
+        return ChangeVolumeAsync(v => v + Interlocked.Exchange(ref _volSteps, 0));
+    }
+
+    Task ChangeVolumeAsync(Func<int, int> target) => Run(async () =>
+    {
+        if (!Connected || (Status.Volume < 0 && PendingVolume == null))
+        {
+            Interlocked.Exchange(ref _volSteps, 0);
+            return;
+        }
         int current = PendingVolume ?? Status.Volume;
+        int clamped = Math.Clamp(target(current), 0, 100);
         if (current >= 0 && clamped == current) return;
         PendingVolume = clamped;
         try
@@ -487,6 +526,14 @@ public sealed class PlayerSession : IDisposable
         PendingMute = PendingShuffle = PendingPlaying = PendingStop = null;
         Connected = false;
         Message = "";
+        YoutubeMusic = false;
+        PendingFavourite = null;
+        Nav = [];
+        ManagePath = "";
+        _browseAnyway.Clear();
+        _openRequest = "";
+        Interlocked.Increment(ref _servicesGen);
+        StopYtmWait(clearMessage: true);
         _slaves = [];
         GroupLabel = "";
         _secs = 0;
@@ -541,6 +588,14 @@ public sealed class PlayerSession : IDisposable
             catch (Exception ex)
             {
                 if (gen != Volatile.Read(ref _pollGen) || ct.IsCancellationRequested) return;
+                if (ex is BluOsException && ex.Message == "timeout")
+                {
+                    // The long-poll budget is timeout+8s. Hitting it is not a player failure
+                    // and must not put "timeout" in the status bar. Retry the same poll.
+                    try { await Task.Delay(1000, ct).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { return; }
+                    continue;
+                }
                 errors++;
                 try
                 {
@@ -602,14 +657,20 @@ public sealed class PlayerSession : IDisposable
         _secsAt = DateTime.UtcNow;
         bool opened = !Connected;
         Connected = true;
-        if (opened) _ = RefreshGroupAsync();
+        if (opened)
+        {
+            _ = RefreshGroupAsync();
+            QueueServices();
+        }
         if (PendingPlaying is bool playing && playing == st.IsPlaying) PendingPlaying = null;
         if (PendingStop == true && st.State == "stop") PendingStop = null;
         if (PendingMute is bool mute && mute == st.Mute) PendingMute = null;
         if (PendingShuffle is bool shuffle && shuffle == st.Shuffle) PendingShuffle = null;
         if (PendingRepeat is int repeat && repeat == st.Repeat) PendingRepeat = null;
         if (PendingVolume is int volume && (st.Volume < 0 || volume == st.Volume)) PendingVolume = null;
-        if (Message.StartsWith("Waiting for ", StringComparison.Ordinal)) Message = "";
+        if (PendingFavourite is bool fav && fav == st.Favourite) PendingFavourite = null;
+        string note = StatusBar.AfterStatus(Message, st.IsPlaying);
+        if (!string.Equals(note, Message, StringComparison.Ordinal)) Message = note;
         if (Volatile.Read(ref _followSleep) == 1 || Sleep.Active)
             Sleep.Observe(st.SleepMinutes);
         if (!string.Equals(previousPid, st.PlaylistId, StringComparison.Ordinal))
@@ -663,6 +724,8 @@ public sealed class PlayerSession : IDisposable
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
+            // A slow /Playlist must not leave "timeout" in the status bar.
+            if (ex.Message == "timeout") return;
             Message = ex.Message;
             Raise();
         }
@@ -752,6 +815,8 @@ public sealed class PlayerSession : IDisposable
             {
                 await work().ConfigureAwait(false);
                 after?.Invoke();
+                string note = StatusBar.AfterSuccess(Message);
+                if (!string.Equals(note, Message, StringComparison.Ordinal)) Message = note;
             }
             finally { _gate.Release(); }
             if (refreshQueue) await RefreshQueueAsync().ConfigureAwait(false);
@@ -801,6 +866,184 @@ public sealed class PlayerSession : IDisposable
         SleepOp.Stop => Client.StopAsync(ct),
         _ => Task.CompletedTask,
     };
+
+    public void SetMessage(string message)
+    {
+        Message = message ?? "";
+        Raise();
+    }
+
+    /// <summary>GET a player-link exactly as the screen gave it. False puts the failure in <see cref="Message"/>.</summary>
+    public async Task<bool> PlayPathAsync(string path, string uiService = "")
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        SetMessage(StatusBar.Starting);
+        bool ok = false;
+        await Run(async () =>
+        {
+            await Client.SendPathAsync(path, _life.Token, uiService.Length > 0 ? uiService : null).ConfigureAwait(false);
+            ok = true;
+            Message = "";
+        }).ConfigureAwait(false);
+        return ok;
+    }
+
+    /// <summary>Settings changed outside a player command. Views listening to <see cref="Changed"/> rebuild.</summary>
+    public void NoteSettings() => Raise();
+
+    public bool YtmTrack
+    {
+        get
+        {
+            if (Status.File.StartsWith("YTM:", StringComparison.Ordinal)) return true;
+            return Status.SongId.StartsWith("YTM:", StringComparison.Ordinal);
+        }
+    }
+
+    public bool YtmLoved => PendingFavourite ?? Status.Favourite;
+
+    public Task ToggleYtmLoveAsync()
+    {
+        string raw = Status.SongId.StartsWith("YTM:", StringComparison.Ordinal) ? Status.SongId : Status.File;
+        if (!raw.StartsWith("YTM:", StringComparison.Ordinal)) return Task.CompletedTask;
+        string rest = raw[4..];
+        int slash = rest.IndexOf('/');
+        string target = slash < 0
+            ? Uri.EscapeDataString(rest)
+            : rest[..(slash + 1)] + Uri.EscapeDataString(rest[(slash + 1)..]);
+        bool next = !YtmLoved;
+        PendingFavourite = next;
+        Raise();
+        string path = "/Action?service=YTM&" + (next ? "love=" : "unthumb=") + target;
+        return LoveAsync(path);
+    }
+
+    async Task LoveAsync(string path)
+    {
+        bool ok = false;
+        await Run(async () =>
+        {
+            await Client.SendPathAsync(path, _life.Token).ConfigureAwait(false);
+            ok = true;
+        }).ConfigureAwait(false);
+        if (!ok)
+        {
+            PendingFavourite = null;
+            Raise();
+        }
+    }
+
+    /// <summary>
+    /// Poll /Services every 3 seconds until YouTube Music matches <paramref name="signedIn"/>,
+    /// or for about 5 minutes. Cancel with <see cref="CancelYtmWait"/>.
+    /// </summary>
+    public void BeginYtmWait(bool signedIn)
+    {
+        int gen = Interlocked.Increment(ref _ytmGen);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_life.Token);
+        var old = Interlocked.Exchange(ref _ytmCts, cts);
+        try { old?.Cancel(); } catch { /* replaced */ }
+        YtmWaiting = true;
+        YtmWaitMessage = signedIn
+            ? "Finish signing in to Google in your browser. If the browser says it can't open a link at the end, that's fine."
+            : "Waiting for YouTube Music to sign out…";
+        Raise();
+        _ = YtmWaitAsync(gen, cts, signedIn);
+    }
+
+    public void CancelYtmWait()
+    {
+        Interlocked.Increment(ref _ytmGen);
+        var old = Interlocked.Exchange(ref _ytmCts, null);
+        try { old?.Cancel(); } catch { /* already done */ }
+        YtmWaiting = false;
+        YtmWaitMessage = "Cancelled";
+        Raise();
+    }
+
+    void StopYtmWait(bool clearMessage)
+    {
+        Interlocked.Increment(ref _ytmGen);
+        var old = Interlocked.Exchange(ref _ytmCts, null);
+        try { old?.Cancel(); } catch { /* switching player */ }
+        YtmWaiting = false;
+        if (clearMessage) YtmWaitMessage = "";
+    }
+
+    async Task YtmWaitAsync(int gen, CancellationTokenSource cts, bool signedIn)
+    {
+        try
+        {
+            var cat = await Client.WaitForYoutubeMusicAsync(signedIn, TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(5), cts.Token).ConfigureAwait(false);
+            if (gen != Volatile.Read(ref _ytmGen)) return;
+            YtmWaiting = false;
+            if (cat != null)
+            {
+                ApplyCatalog(cat);
+                if (signedIn) _openRequest = "svc:YTM";
+                YtmWaitMessage = signedIn ? "Signed in to YouTube Music" : "Signed out of YouTube Music";
+            }
+            else
+            {
+                YtmWaitMessage = signedIn
+                    ? "Timed out waiting for sign-in"
+                    : "Timed out waiting for sign-out";
+            }
+            if (gen != Volatile.Read(ref _ytmGen)) return;
+            Raise();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (gen != Volatile.Read(ref _ytmGen)) return;
+            YtmWaiting = false;
+            YtmWaitMessage = ex.Message;
+            Raise();
+        }
+        finally
+        {
+            if (ReferenceEquals(_ytmCts, cts)) _ytmCts = null;
+            cts.Dispose();
+        }
+    }
+
+    void QueueServices()
+    {
+        int gen = Interlocked.Increment(ref _servicesGen);
+        _ = LoadServicesAsync(gen);
+    }
+
+    async Task LoadServicesAsync(int gen)
+    {
+        try
+        {
+            var cat = await Client.GetServicesAsync(_life.Token).ConfigureAwait(false);
+            if (gen != Volatile.Read(ref _servicesGen)) return;
+            ApplyCatalog(cat);
+            Raise();
+        }
+        catch (OperationCanceledException) { }
+        catch { /* the sign-in button stays available */ }
+    }
+
+    public void ReloadServices() => QueueServices();
+
+    public string TakeOpenRequest()
+    {
+        string name = _openRequest;
+        _openRequest = "";
+        return name;
+    }
+
+    void ApplyCatalog(ServiceCatalog cat)
+    {
+        Nav = cat.Navigation();
+        ManagePath = cat.ManagePath;
+        YoutubeMusic = cat.YoutubeMusic;
+        var ytm = cat.Find("YTM");
+        if (ytm != null && ytm.SearchParameter.Length > 0) YtmSearchParameter = ytm.SearchParameter;
+        if (ytm != null && ytm.SearchPrompt.Length > 0) YtmSearchPrompt = ytm.SearchPrompt;
+    }
 
     void Raise() => Post(Changed);
     void RaiseEndpoint() => Post(EndpointChanged);

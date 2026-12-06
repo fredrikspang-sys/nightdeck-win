@@ -1,0 +1,27 @@
+<UserControl x:Class="Nightdeck.ServiceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <DockPanel>
+    <Grid x:Name="TopBar" DockPanel.Dock="Top" Margin="0,0,0,10">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <Button x:Name="BackBtn" Content="&#xE76B;" Style="{StaticResource IconButton}" ToolTip="Back" AutomationProperties.Name="Back" Click="Back_Click" IsEnabled="False" Margin="0,0,4,0"/>
+      <DockPanel x:Name="Crumbs" Grid.Column="1" LastChildFill="True" VerticalAlignment="Center"/>
+      <TextBox x:Name="SearchBox" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0" HorizontalAlignment="Stretch" KeyDown="Search_Key" Visibility="Collapsed" ToolTip="Press Enter to search"/>
+      <TextBlock x:Name="SearchHint" Grid.Row="1" Grid.ColumnSpan="2" Margin="11,8,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                 Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
+    </Grid>
+    <TextBlock x:Name="Info" DockPanel.Dock="Bottom" Margin="0,8,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+    <Grid>
+      <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="Page"/>
+      </ScrollViewer>
+    </Grid>
+  </DockPanel>
+</UserControl>
