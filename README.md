@@ -8,7 +8,9 @@ Nightdeck is not affiliated with BluOS, Lenbrook, or Bluesound.
 
 ## Screenshots
 
-![Now playing and queue](docs/now-playing.png)
+![Now playing](docs/now-playing.png)
+
+![Streaming](docs/streaming.png)
 
 ## Download
 
