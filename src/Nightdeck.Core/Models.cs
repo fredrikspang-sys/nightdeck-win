@@ -31,7 +31,7 @@ public static class BluOs
 
 public sealed class BluOsException(string message) : Exception(message);
 
-public sealed class PlayerStatus
+public sealed record PlayerStatus
 {
     public bool Ok { get; init; } = true;
     public string Etag { get; init; } = "";
@@ -61,6 +61,34 @@ public sealed class PlayerStatus
 
     public bool IsPlaying => State is "play" or "stream";
     public bool CanSeek => TotalSeconds > 0;
+
+    /// <summary>
+    /// BluOS clears streamFormat while seeking the same track. Keep the previous format
+    /// so the metadata line does not collapse. A different track, a stop, or an empty status does not.
+    /// </summary>
+    public static PlayerStatus KeepFormat(PlayerStatus previous, PlayerStatus incoming)
+    {
+        if (incoming.Format.Length == 0 && previous.Format.Length > 0 && SameTrack(previous, incoming))
+            return incoming with { Format = previous.Format };
+        return incoming;
+    }
+
+    static bool SameTrack(PlayerStatus previous, PlayerStatus incoming)
+    {
+        if (!OnTrack(previous) || !OnTrack(incoming)) return false;
+        return string.Equals(previous.PlaylistId, incoming.PlaylistId, StringComparison.Ordinal)
+            && previous.Song == incoming.Song
+            && string.Equals(previous.Title, incoming.Title, StringComparison.Ordinal)
+            && string.Equals(previous.SongId, incoming.SongId, StringComparison.Ordinal)
+            && string.Equals(previous.File, incoming.File, StringComparison.Ordinal)
+            && string.Equals(previous.StreamUrl, incoming.StreamUrl, StringComparison.Ordinal);
+    }
+
+    static bool OnTrack(PlayerStatus st)
+    {
+        if (st.State.Length == 0 || st.State == "stop") return false;
+        return st.Title.Length > 0 || st.Song >= 0 || st.SongId.Length > 0 || st.File.Length > 0 || st.StreamUrl.Length > 0;
+    }
 }
 
 public sealed class BrowseItem

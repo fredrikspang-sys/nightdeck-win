@@ -9,6 +9,8 @@ static class SessionTests
 
     static async Task RunAsync()
     {
+        await FormatSeekAsync();
+
         var client = new FakeClient { Host = "127.0.0.1", Port = 11000 };
         var first = new PlayerStatus { Ok = true, State = "play", Title = "One", Etag = "a", Volume = 20, Song = 1 };
         var second = new PlayerStatus { Ok = true, State = "play", Title = "Two", Etag = "b", Volume = 20, Song = 1 };
@@ -72,9 +74,43 @@ static class SessionTests
         }
     }
 
-    static async Task<bool> Until(Func<bool> done)
+    static async Task FormatSeekAsync()
     {
-        var end = Environment.TickCount64 + 3000;
+        var playing = new PlayerStatus
+        {
+            Ok = true,
+            State = "stream",
+            Title = "Night",
+            Song = 2,
+            PlaylistId = "7",
+            SongId = "YTM:tracks/abc",
+            File = "YTM:tracks/abc",
+            StreamUrl = "https://music.youtube/a",
+            Format = "AAC 256 kb/s",
+            Etag = "fmt-1",
+            Secs = 10,
+        };
+        var seek = playing with { Format = "", Etag = "fmt-2", Secs = 40 };
+        var client = new FakeClient { Host = "127.0.0.1", Port = 11000 };
+        client.Status = _ => Task.FromResult(playing);
+        client.Poll = (_, _, _) => Task.FromResult(seek);
+        var session = new PlayerSession(client, new AppSettings());
+        try
+        {
+            session.Start();
+            TestHarness.Check(await Until(() => session.Status.Secs == 40, 5000), "the seek status is applied");
+            TestHarness.Equal(session.Status.Format, "AAC 256 kb/s", "ApplyStatus keeps the format across a seek");
+            TestHarness.Equal(session.Status.Title, "Night", "the seek is still the same track");
+        }
+        finally
+        {
+            session.Dispose();
+        }
+    }
+
+    static async Task<bool> Until(Func<bool> done, int timeoutMs = 3000)
+    {
+        var end = Environment.TickCount64 + timeoutMs;
         while (Environment.TickCount64 < end)
         {
             if (done()) return true;
