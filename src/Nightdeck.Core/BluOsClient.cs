@@ -21,7 +21,7 @@ public sealed class BluOsClient : IBluOsClient
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
         };
         _http = new HttpClient(_handler) { Timeout = Timeout.InfiniteTimeSpan };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Nightdeck/1.2.0");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Nightdeck/1.2.1");
         // Settings pages and share forms: redirects are handled by hand so a POST is never turned into a GET.
         _settingsHandler = new SocketsHttpHandler
         {
@@ -31,7 +31,7 @@ public sealed class BluOsClient : IBluOsClient
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
         };
         _settingsHttp = new HttpClient(_settingsHandler) { Timeout = Timeout.InfiniteTimeSpan };
-        _settingsHttp.DefaultRequestHeaders.UserAgent.ParseAdd("Nightdeck/1.2.0");
+        _settingsHttp.DefaultRequestHeaders.UserAgent.ParseAdd("Nightdeck/1.2.1");
         SetEndpoint(host, port);
     }
 
