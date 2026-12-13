@@ -45,7 +45,7 @@ public static class PlayerList
         Remember(session.Settings, session.Client.Host, session.Client.Port);
         session.Settings.Host = host;
         session.Settings.Port = port;
-        SettingsStore.Save(session.Settings);
+        SettingsStore.TrySave(session.Settings);
         session.ApplySettings();
     }
 

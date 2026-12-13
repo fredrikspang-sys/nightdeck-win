@@ -1,8 +1,9 @@
 namespace Nightdeck.Core;
 
 /// <summary>
-/// Bounded LRU map. The caller serializes access. A new value that is smaller than the one
-/// already stored for that key is ignored, and the existing entry is touched.
+/// Bounded LRU map. The caller serializes access. A smaller replacement is ignored and the
+/// existing entry is touched, so a thumbnail does not replace a larger decode of the same art.
+/// An equal or larger value replaces the stored one.
 /// </summary>
 public sealed class BoundedLru<T>
 {
@@ -44,7 +45,7 @@ public sealed class BoundedLru<T>
         long size = Math.Max(1, _sizeOf(value));
         if (_map.TryGetValue(key, out var node))
         {
-            if (node.Value.Size >= size)
+            if (node.Value.Size > size)
             {
                 _lru.Remove(node);
                 _lru.AddLast(node);

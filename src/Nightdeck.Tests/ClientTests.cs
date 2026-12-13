@@ -71,6 +71,16 @@ static class ClientTests
         TestHarness.Check(httpPlain, "http error without detail");
         server.StatusCode = 200;
         server.RawBody = null;
+
+        await client.SendPathAsync("http://evil.test/Add?file=a%20b");
+        TestHarness.Equal(server.LastPath, "/Add?file=a%20b", "an absolute play URL is fetched from the player");
+        var pinned = await client.GetBytesAsync("http://cdn.example/Artwork?service=YTM", 1000);
+        TestHarness.Equal(server.LastPath, "/Artwork?service=YTM", "http artwork is fetched from the player");
+        TestHarness.Check(pinned != null && pinned.Length > 0, "pinned artwork returns the player body");
+        bool foreign = false;
+        try { await client.SendPathAsync("https://evil.test/Add?file=1"); }
+        catch (BluOsException ex) { foreign = ex.Message == "unexpected URL from the player"; }
+        TestHarness.Check(foreign, "https commands are not fetched");
     }
 
     sealed class Tiny : IDisposable

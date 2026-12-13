@@ -35,6 +35,8 @@ static class Program
         YtmTests.Run();
         ServiceTests.Run();
         CacheTests.Run();
+        BehaviorTests.Run();
+        SessionTests.Run();
         if (TestHarness.Failed != 0)
         {
             Console.WriteLine(TestHarness.Failed + " failed");

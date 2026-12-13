@@ -137,7 +137,7 @@ public sealed class BluOsClient : IBluOsClient
     }
 
     public Task<byte[]?> GetBytesAsync(string pathOrAbsoluteUrl, int maxBytes, CancellationToken ct = default)
-        => Fetch(pathOrAbsoluteUrl, ct, 8, maxBytes < 1 ? 1 : maxBytes, nullOn404: true);
+        => Fetch(pathOrAbsoluteUrl, ct, 8, maxBytes < 1 ? 1 : maxBytes, nullOn404: true, artwork: true);
 
     public async Task<SyncStatus> GetSyncStatusAsync(CancellationToken ct = default)
         => BluOsXml.ParseSyncStatus(await Xml("/SyncStatus", ct).ConfigureAwait(false));
@@ -444,14 +444,19 @@ public sealed class BluOsClient : IBluOsClient
         return BluOsXml.Decode(bytes);
     }
 
-    async Task<byte[]?> Fetch(string path, CancellationToken ct, int seconds, int maxBytes, bool nullOn404, string? uiService = null)
+    async Task<byte[]?> Fetch(string path, CancellationToken ct, int seconds, int maxBytes, bool nullOn404, string? uiService = null, bool artwork = false)
     {
+        string? target = artwork
+            ? PlayerLink.Artwork(Host, Port, path)
+            : PlayerLink.Command(Host, Port, path);
+        if (target == null) throw new BluOsException("unexpected URL from the player");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, seconds)));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, Absolute(path));
-            if (path.StartsWith("/ui/", StringComparison.Ordinal)) AddUiHeaders(req, path, uiService);
+            using var req = new HttpRequestMessage(HttpMethod.Get, target);
+            if (IsUiPath(path) || IsUiPath(target))
+                AddUiHeaders(req, IsUiPath(path) ? path : target, uiService);
             using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
             if (nullOn404 && resp.StatusCode == HttpStatusCode.NotFound) return null;
             await using var stream = await resp.Content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
@@ -499,13 +504,9 @@ public sealed class BluOsClient : IBluOsClient
         }
     }
 
-    string Absolute(string path)
-    {
-        if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            return path;
-        if (path.Length == 0 || path[0] != '/') path = "/" + path;
-        return "http://" + Host + ":" + Port + path;
-    }
+    static bool IsUiPath(string path)
+        => path.StartsWith("/ui/", StringComparison.Ordinal)
+           || (path.Contains("://", StringComparison.Ordinal) && path.Contains("/ui/", StringComparison.Ordinal));
 
     static string Enc(string s) => BluOsXml.QueryEncode(s);
 

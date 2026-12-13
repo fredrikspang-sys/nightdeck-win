@@ -59,6 +59,9 @@ public static class LibraryList
         return first.SearchKey;
     }
 
+    /// <summary>Back may show a list only after its crawl finished. A partial list is loaded again.</summary>
+    public static bool CanRestore(bool loadFinished) => loadFinished;
+
     static async Task<int> PagesAsync(
         IBluOsClient client,
         string key,
@@ -73,6 +76,7 @@ public static class LibraryList
         string? q = query;
         while (key.Length > 0 && pages < maxPages && seen.Add(key))
         {
+            ct.ThrowIfCancellationRequested();
             var page = await client.BrowseAsync(key, pages == 0 ? q : null, ct).ConfigureAwait(false);
             pages++;
             if (page.Items.Count > 0)
@@ -81,4 +85,24 @@ public static class LibraryList
         }
         return pages;
     }
+}
+
+/// <summary>
+/// The library crawl waits until the player is connected, then runs.
+/// A failure while the player is still disconnected is tried again on the next connect.
+/// </summary>
+public static class LibraryStart
+{
+    public readonly record struct Gate(bool Load, bool Waiting, string Status);
+
+    public static Gate OnOpen(bool hasHost, bool connected)
+    {
+        if (!hasHost) return new(false, true, "No player");
+        if (!connected) return new(false, true, "Waiting for player…");
+        return new(true, false, "");
+    }
+
+    public static bool Retry(bool waiting, bool connected) => waiting && connected;
+
+    public static bool WaitAfterError(bool connected) => !connected;
 }

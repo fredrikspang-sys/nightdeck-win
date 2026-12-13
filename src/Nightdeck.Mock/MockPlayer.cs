@@ -295,7 +295,7 @@ public sealed class MockPlayer : IDisposable
                     {
                         YoutubeLoginPosted = true;
                         code = 303;
-                        location = "sovi://redirect?href=" + Uri.EscapeDataString("https://accounts.example.test/o/oauth2/auth?client_id=example") + "&external=1";
+                        location = "sovi://redirect?href=" + Uri.EscapeDataString("https://accounts.google.com/o/oauth2/auth?client_id=example") + "&external=1";
                     }
                     else code = 400;
                 }

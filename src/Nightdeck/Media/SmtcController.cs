@@ -212,7 +212,7 @@ public sealed class SmtcController : IDisposable
     void PublishCover()
     {
         string key = _session.CoverKey;
-        var bytes = _session.CoverBytes;
+        var snap = _session.Cover;
         if (key.Length == 0)
         {
             if (_coverKey.Length != 0)
@@ -222,9 +222,9 @@ public sealed class SmtcController : IDisposable
             }
             return;
         }
-        if (bytes == null || bytes.Length == 0 || key == _coverKey) return;
-        if (TryThumbnail(bytes)) _coverKey = key;
-        _session.ReleaseCover(bytes);
+        if (snap == null || snap.Key != key || snap.Bytes.Length == 0 || key == _coverKey) return;
+        if (TryThumbnail(snap.Bytes)) _coverKey = key;
+        _session.ReleaseCover(snap.Bytes);
     }
 
     bool TryThumbnail(byte[] bytes)

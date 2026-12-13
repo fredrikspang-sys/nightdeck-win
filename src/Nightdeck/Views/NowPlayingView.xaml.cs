@@ -171,6 +171,7 @@ public partial class NowPlayingView : UserControl
         }
 
         string key = _session.CoverKey;
+        var snap = _session.Cover;
         if (key.Length == 0)
         {
             _shownKey = "";
@@ -182,11 +183,11 @@ public partial class NowPlayingView : UserControl
             _shownKey = key;
             Cover.Source = null;
         }
-        if (Cover.Source == null && _session.CoverBytes is { Length: > 0 } bytes)
+        if (Cover.Source == null && snap is { Bytes.Length: > 0 } && snap.Key == key)
         {
-            var bmp = CoverFor(key, bytes);
+            var bmp = CoverFor(snap.Key, snap.Bytes);
             if (bmp != null) Cover.Source = bmp;
-            if (!SmtcController.IsActive) _session.ReleaseCover(bytes);
+            if (!SmtcController.IsActive) _session.ReleaseCover(snap.Bytes);
         }
     }
 
