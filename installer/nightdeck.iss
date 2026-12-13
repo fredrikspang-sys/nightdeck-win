@@ -2,7 +2,7 @@
 ; Compile with installer/build.ps1 after a publish to out\Nightdeck.exe.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.1"
+  #define MyAppVersion "1.2.2"
 #endif
 #define MyAppName "Nightdeck"
 #define MyAppPublisher "fredrikspang-sys"
