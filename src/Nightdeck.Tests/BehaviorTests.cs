@@ -32,21 +32,24 @@ static class BehaviorTests
         var first = slot.Update(a, nowMs: 0);
         TestHarness.Check(first != null, "the first cover is fetched");
         var second = slot.Update(b, nowMs: 0);
-        TestHarness.Check(second != null && second.Value.Gen != first!.Value.Gen, "a new track replaces the in-flight cover");
-        TestHarness.Check(!slot.TryPublish(first.Value.Gen, first.Value.Key, new byte[] { 1, 2, 3 }), "a late fetch does not publish");
+        var firstReq = first.GetValueOrDefault();
+        var secondReq = second.GetValueOrDefault();
+        TestHarness.Check(second != null && secondReq.Gen != firstReq.Gen, "a new track replaces the in-flight cover");
+        TestHarness.Check(!slot.TryPublish(firstReq.Gen, firstReq.Key, new byte[] { 1, 2, 3 }), "a late fetch does not publish");
         TestHarness.Check(slot.Bytes == null, "stale bytes are not paired with the new track");
-        TestHarness.Check(slot.TryPublish(second.Value.Gen, second.Value.Key, new byte[] { 9 }), "the current fetch publishes");
-        TestHarness.Equal(slot.Key, second.Value.Key, "the published key is the current track");
+        TestHarness.Check(slot.TryPublish(secondReq.Gen, secondReq.Key, new byte[] { 9 }), "the current fetch publishes");
+        TestHarness.Equal(slot.Key, secondReq.Key, "the published key is the current track");
         TestHarness.Equal(slot.Bytes![0], (byte)9, "the published bytes belong to that key");
 
         var failed = new CoverSlot();
         var miss = failed.Update(a, nowMs: 1000);
-        TestHarness.Check(failed.Fail(miss!.Value.Gen, nowMs: 1000), "a failed fetch is recorded");
+        int missGen = miss.GetValueOrDefault().Gen;
+        TestHarness.Check(failed.Fail(missGen, nowMs: 1000), "a failed fetch is recorded");
         TestHarness.Check(failed.Update(a, nowMs: 1000) == null, "a failed cover waits before retry");
         var later = failed.Update(a, nowMs: 1000 + CoverSlot.RetryDelayMs(1));
         TestHarness.Check(later != null, "a failed cover retries after the delay");
         TestHarness.Check(failed.Update(b, nowMs: 1000) != null, "a new track does not wait on the previous failure");
-        TestHarness.Check(!failed.Fail(miss.Value.Gen, nowMs: 5000), "a failure for an old track is ignored");
+        TestHarness.Check(!failed.Fail(missGen, nowMs: 5000), "a failure for an old track is ignored");
     }
 
     static void Links()
@@ -152,10 +155,22 @@ static class BehaviorTests
             TestHarness.Equal(loaded.ManualPlayers.Count, 1, "a manual player round-trips");
             TestHarness.Equal(loaded.ManualPlayers[0], "other:11001", "the manual player text is kept");
 
-            File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             var changed = new AppSettings { Host = "nope", Port = 11000 };
-            bool wrote = SettingsStore.TrySave(changed);
-            File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            bool wrote;
+            if (OperatingSystem.IsWindows())
+            {
+                // An exclusive lock on the temp file makes the atomic replace fail with an IO error.
+                using var lockTmp = new FileStream(path + ".tmp", FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+                wrote = SettingsStore.TrySave(changed);
+            }
+            else
+            {
+                File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+                wrote = SettingsStore.TrySave(changed);
+                File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            if (OperatingSystem.IsWindows() && File.Exists(path + ".tmp"))
+                File.Delete(path + ".tmp");
             TestHarness.Check(!wrote, "a settings IO error is reported instead of thrown");
             TestHarness.Equal(SettingsStore.Load().Host, "player.local", "a failed save leaves the previous settings");
         }
@@ -166,7 +181,10 @@ static class BehaviorTests
             {
                 if (Directory.Exists(dir))
                 {
-                    File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                    if (!OperatingSystem.IsWindows())
+                        File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                    if (File.Exists(path + ".tmp"))
+                        File.Delete(path + ".tmp");
                     Directory.Delete(dir, recursive: true);
                 }
             }

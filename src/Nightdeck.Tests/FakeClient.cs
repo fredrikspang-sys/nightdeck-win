@@ -17,7 +17,7 @@ sealed class FakeClient : IBluOsClient
     public Func<int, CancellationToken, Task>? Volume;
     public Func<CancellationToken, Task>? PauseToggle;
     public Func<string, string?, CancellationToken, Task<BrowseResult>>? Browse;
-    public Func<string, CancellationToken, Task<byte[]?>>? Bytes;
+    public Func<string, CancellationToken, Task<byte[]?>>? Bytes { get; set; }
 
     public Task<PlayerStatus> GetStatusAsync(CancellationToken ct = default)
         => Status != null ? Status(ct) : Task.FromResult(new PlayerStatus { Ok = true });
