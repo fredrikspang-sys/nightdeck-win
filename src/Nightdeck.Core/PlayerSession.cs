@@ -7,6 +7,7 @@ namespace Nightdeck;
 /// Owns the long-poll loop, queue refresh, cover fetch and sleep fade.
 /// Views call these methods for anything that changes the player.
 /// Browse and other reads may use <see cref="Client"/> directly.
+/// Long adds and playback starts do not hold the session gate, so status, pause, and volume stay responsive.
 /// </summary>
 public sealed class PlayerSession : IDisposable
 {
@@ -14,7 +15,7 @@ public sealed class PlayerSession : IDisposable
     readonly SemaphoreSlim _gate = new(1, 1);
     readonly SynchronizationContext? _ui;
     int _pollGen;
-    int _coverGen;
+    readonly CoverSlot _covers = new();
     int _statusGen;
     int _queueGen;
     int _followSleep;
@@ -27,8 +28,6 @@ public sealed class PlayerSession : IDisposable
     string _openRequest = "";
     int _volSteps;
     CancellationTokenSource? _ytmCts;
-    string _coverKey = "";
-    byte[]? _coverBytes;
     bool _disposed;
     List<KnownPlayer> _known = [];
     List<GroupSlave> _slaves = [];
@@ -52,8 +51,10 @@ public sealed class PlayerSession : IDisposable
     public int QueueVersion { get; private set; }
     public string Message { get; private set; } = "";
     public bool Connected { get; private set; }
-    public byte[]? CoverBytes => Volatile.Read(ref _coverBytes);
-    public string CoverKey { get; private set; } = "";
+    public byte[]? CoverBytes => _covers.Bytes;
+    public string CoverKey => _covers.Key;
+    /// <summary>Key and bytes from the same publish, or null while art is loading or failed.</summary>
+    public CoverSnap? Cover => _covers.Current;
     public IReadOnlyList<KnownPlayer> KnownPlayers => _known;
     public IReadOnlyList<GroupSlave> Slaves => _slaves;
     public string GroupLabel { get; private set; } = "";
@@ -136,7 +137,7 @@ public sealed class PlayerSession : IDisposable
     }
 
     /// <summary>Drop cover bytes once the view and the media overlay have copied them.</summary>
-    public void ReleaseCover(byte[] bytes) => Interlocked.CompareExchange(ref _coverBytes, null, bytes);
+    public void ReleaseCover(byte[] bytes) => _covers.Release(bytes);
 
     public void Start()
     {
@@ -299,23 +300,45 @@ public sealed class PlayerSession : IDisposable
         _life.Dispose();
     }
 
-    public Task PlayPauseAsync() => Run(async () =>
+    public async Task PlayPauseAsync()
     {
-        await ApplySleepAsync(Sleep.Abort(), _life.Token).ConfigureAwait(false);
-        PendingStop = null;
-        bool playing = PendingPlaying ?? Status.IsPlaying;
-        PendingPlaying = !playing;
+        bool pause;
         try
         {
-            if (playing) await Client.PauseToggleAsync(_life.Token).ConfigureAwait(false);
+            await _gate.WaitAsync(_life.Token).ConfigureAwait(false);
+            try
+            {
+                await ApplySleepAsync(Sleep.Abort(), _life.Token).ConfigureAwait(false);
+                PendingStop = null;
+                bool playing = PendingPlaying ?? Status.IsPlaying;
+                PendingPlaying = !playing;
+                pause = playing;
+            }
+            finally { _gate.Release(); }
+            Raise();
+            // /Play can take the long playback deadline. Do not hold the gate across it.
+            if (pause) await Client.PauseToggleAsync(_life.Token).ConfigureAwait(false);
             else await Client.PlayAsync(_life.Token).ConfigureAwait(false);
+            await NoteSuccessAsync().ConfigureAwait(false);
+            Raise();
         }
-        catch
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
         {
-            PendingPlaying = null;
-            throw;
+            try
+            {
+                await _gate.WaitAsync(_life.Token).ConfigureAwait(false);
+                try
+                {
+                    PendingPlaying = null;
+                    Message = ex.Message;
+                }
+                finally { _gate.Release(); }
+            }
+            catch (OperationCanceledException) { return; }
+            Raise();
         }
-    });
+    }
 
     public Task NextAsync() => Run(() => Client.SkipAsync(_life.Token));
     public Task PreviousAsync() => Run(() => Client.BackAsync(_life.Token));
@@ -421,10 +444,11 @@ public sealed class PlayerSession : IDisposable
         EnsureSleepLoop();
     });
 
-    public Task PlayQueueSongAsync(int id) => Run(async () =>
+    public Task PlayQueueSongAsync(int id) => RunFree(async () =>
     {
         await EnsureQueueCurrent().ConfigureAwait(false);
         await Client.PlaySongAsync(id, _life.Token).ConfigureAwait(false);
+        return null;
     });
 
     public Task RemoveFromQueueAsync(int id) => Run(async () =>
@@ -441,21 +465,29 @@ public sealed class PlayerSession : IDisposable
 
     public Task ClearQueueAsync() => Run(() => Client.ClearQueueAsync(_life.Token), refreshQueue: true);
 
-    public Task AddBrowseItemAsync(BrowseItem item, bool playNow) => Run(async () =>
+    public Task AddBrowseItemAsync(BrowseItem item, bool playNow) => RunFree(async () =>
     {
         int n = await Client.AddItemAsync(item, playNow, _life.Token).ConfigureAwait(false);
-        Message = n == 0 ? "Nothing to add" : playNow ? "Playing" : "Added to queue";
+        return n == 0 ? "Nothing to add" : playNow ? "Playing" : "Added to queue";
     }, refreshQueue: true);
 
     public Task<IReadOnlyList<Preset>> PresetsAsync() => Client.GetPresetsAsync(_life.Token);
-    public Task PlayPresetAsync(string id) => Run(() => Client.PlayPresetAsync(id, _life.Token), refreshQueue: true);
+    public Task PlayPresetAsync(string id) => RunFree(async () =>
+    {
+        await Client.PlayPresetAsync(id, _life.Token).ConfigureAwait(false);
+        return null;
+    }, refreshQueue: true);
     public Task SavePlaylistAsync(string name) => Run(async () =>
     {
         int n = await Client.SavePlaylistAsync(name, _life.Token).ConfigureAwait(false);
         Message = "Saved playlist '" + name + "' (" + n + " tracks)";
     });
     public Task<IReadOnlyList<BrowseItem>> PlaylistsAsync() => Client.ListPlaylistsAsync(_life.Token);
-    public Task LoadPlaylistAsync(BrowseItem item) => Run(() => Client.SendPathAsync(item.PlayUrl, _life.Token), refreshQueue: true);
+    public Task LoadPlaylistAsync(BrowseItem item) => RunFree(async () =>
+    {
+        await Client.SendPathAsync(item.PlayUrl, _life.Token).ConfigureAwait(false);
+        return null;
+    }, refreshQueue: true);
     public Task DeletePlaylistAsync(BrowseItem item) => Run(async () =>
     {
         string? url = await DeleteUrlAsync(item, _life.Token).ConfigureAwait(false);
@@ -517,10 +549,7 @@ public sealed class PlayerSession : IDisposable
         QueueVersion++;
         Interlocked.Increment(ref _statusGen);
         Interlocked.Increment(ref _queueGen);
-        Interlocked.Increment(ref _coverGen);
-        _coverKey = "";
-        CoverKey = "";
-        Interlocked.Exchange(ref _coverBytes, null);
+        _covers.Clear();
         _owedLevel = int.MinValue;
         PendingVolume = PendingRepeat = null;
         PendingMute = PendingShuffle = PendingPlaying = PendingStop = null;
@@ -684,30 +713,25 @@ public sealed class PlayerSession : IDisposable
 
     void MaybeCover(PlayerStatus st)
     {
-        string key = st.Image;
-        if (key.Length == 0 && st.Service.Length > 0)
-            key = "/Artwork?service=" + Uri.EscapeDataString(st.Service);
-        if (key == _coverKey) return;
-        _coverKey = key;
-        CoverKey = key;
-        Interlocked.Increment(ref _coverGen);
-        Interlocked.Exchange(ref _coverBytes, null);
-        if (key.Length == 0) return;
-        int gen = Volatile.Read(ref _coverGen);
-        _ = FetchCoverAsync(key, gen);
+        var request = _covers.Update(CoverRef.For(Client.Host, Client.Port, st), Environment.TickCount64);
+        if (request is { } fetch) _ = FetchCoverAsync(fetch);
     }
 
-    async Task FetchCoverAsync(string key, int gen)
+    async Task FetchCoverAsync(CoverRequest fetch)
     {
         try
         {
-            var bytes = await Client.GetBytesAsync(key, 1_500_000, _life.Token).ConfigureAwait(false);
-            if (gen != Volatile.Read(ref _coverGen) || bytes == null || bytes.Length == 0) return;
-            Volatile.Write(ref _coverBytes, bytes);
-            Raise();
+            var bytes = await Client.GetBytesAsync(fetch.Url, 1_500_000, _life.Token).ConfigureAwait(false);
+            if (bytes is { Length: > 0 } && _covers.TryPublish(fetch.Gen, fetch.Key, bytes))
+                Raise();
+            else
+                _covers.Fail(fetch.Gen, Environment.TickCount64);
         }
         catch (OperationCanceledException) { }
-        catch { /* art is optional */ }
+        catch
+        {
+            _covers.Fail(fetch.Gen, Environment.TickCount64);
+        }
     }
 
     async Task RefreshQueueAsync()
@@ -806,6 +830,46 @@ public sealed class PlayerSession : IDisposable
 
     static DateTime MonoNow() => DateTime.UnixEpoch.AddMilliseconds(Environment.TickCount64);
 
+    /// <summary>
+    /// Player I/O that can take a long time (a large add, a stream resolve). The gate is taken
+    /// only to publish the message, so a status poll, pause, or volume change is not stuck behind it.
+    /// A null message leaves the current text alone, then <see cref="StatusBar.AfterSuccess"/> runs.
+    /// </summary>
+    async Task RunFree(Func<Task<string?>> work, bool refreshQueue = false)
+    {
+        try
+        {
+            string? message = await work().ConfigureAwait(false);
+            await NoteSuccessAsync(message).ConfigureAwait(false);
+            if (refreshQueue) await RefreshQueueAsync().ConfigureAwait(false);
+            Raise();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            try
+            {
+                await _gate.WaitAsync(_life.Token).ConfigureAwait(false);
+                try { Message = ex.Message; }
+                finally { _gate.Release(); }
+            }
+            catch (OperationCanceledException) { return; }
+            Raise();
+        }
+    }
+
+    async Task NoteSuccessAsync(string? message = null)
+    {
+        await _gate.WaitAsync(_life.Token).ConfigureAwait(false);
+        try
+        {
+            if (message != null) Message = message;
+            string note = StatusBar.AfterSuccess(Message);
+            if (!string.Equals(note, Message, StringComparison.Ordinal)) Message = note;
+        }
+        finally { _gate.Release(); }
+    }
+
     async Task Run(Func<Task> work, bool refreshQueue = false, Action? after = null)
     {
         try
@@ -879,11 +943,11 @@ public sealed class PlayerSession : IDisposable
         if (string.IsNullOrWhiteSpace(path)) return false;
         SetMessage(StatusBar.Starting);
         bool ok = false;
-        await Run(async () =>
+        await RunFree(async () =>
         {
             await Client.SendPathAsync(path, _life.Token, uiService.Length > 0 ? uiService : null).ConfigureAwait(false);
             ok = true;
-            Message = "";
+            return "";
         }).ConfigureAwait(false);
         return ok;
     }

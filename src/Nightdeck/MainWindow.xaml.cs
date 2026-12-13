@@ -1,4 +1,3 @@
-using System.IO;
 using System.ComponentModel;
 using System.Text;
 using System.Windows;
@@ -7,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Nightdeck.Core;
 
@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     int _pickerGen;
     long _popupClosed;
     string _rowSig = "";
+    bool _sessionEnd;
 
     public MainWindow(PlayerSession session)
     {
@@ -120,7 +121,7 @@ public partial class MainWindow : Window
         s.WindowMaximized = WindowState == WindowState.Maximized;
         double left = LeftCol.ActualWidth, right = RightCol.ActualWidth;
         if (left > 0 && right > 0) s.Split = left / (left + right);
-        try { SettingsStore.Save(s); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        SettingsStore.TrySave(s);
     }
 
     void FitToWorkArea()
@@ -250,9 +251,10 @@ public partial class MainWindow : Window
             return;
         }
         PlayerList.Remember(_session.Settings, host, port);
-        SettingsStore.Save(_session.Settings);
         ManualBox.Text = "";
-        PickerInfo.Text = "Saved " + PlayerList.Format(host, port);
+        PickerInfo.Text = SettingsStore.TrySave(_session.Settings)
+            ? "Saved " + PlayerList.Format(host, port)
+            : "Couldn't save settings";
         var list = PlayerList.Merge(_session.Settings, _found);
         _session.SetKnownPlayers(list);
         _rowSig = "";
@@ -265,7 +267,8 @@ public partial class MainWindow : Window
             PlayerList.TryParse(raw, out string known, out int knownPort)
             && knownPort == port
             && string.Equals(known, host, StringComparison.OrdinalIgnoreCase));
-        SettingsStore.Save(_session.Settings);
+        if (!SettingsStore.TrySave(_session.Settings))
+            PickerInfo.Text = "Couldn't save settings";
         var list = PlayerList.Merge(_session.Settings, _found);
         _session.SetKnownPlayers(list);
         _rowSig = "";
@@ -314,10 +317,23 @@ public partial class MainWindow : Window
         return true;
     }
 
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        if (PresentationSource.FromVisual(this) is HwndSource source)
+            source.AddHook(SessionHook);
+    }
+
+    IntPtr SessionHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (TrayMessages.IsSessionEnd(msg)) _sessionEnd = true;
+        return IntPtr.Zero;
+    }
+
     protected override void OnClosing(CancelEventArgs e)
     {
         RememberLayout();
-        if (TrayIcon.Enabled && !TrayIcon.QuitRequested)
+        if (TrayMessages.CancelCloseToTray(TrayIcon.Enabled, TrayIcon.QuitRequested, _sessionEnd))
         {
             e.Cancel = true;
             Hide();

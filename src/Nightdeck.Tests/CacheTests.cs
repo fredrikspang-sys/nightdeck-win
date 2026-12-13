@@ -54,5 +54,13 @@ static class CacheTests
         same.Set("k", 9);
         TestHarness.Check(same.TryGet("k", out int bigger) && bigger == 9, "a larger value for the same key replaces the smaller one");
         TestHarness.Equal(same.Bytes, 9L, "replacing updates the byte total");
+
+        var refresh = new BoundedLru<string>(maxEntries: 4, maxBytes: 100, sizeOf: s => s.Length);
+        refresh.Set("k", "old-art!");
+        refresh.Set("k", "tiny");
+        TestHarness.Check(refresh.TryGet("k", out string kept) && kept == "old-art!", "a smaller image does not replace a larger one");
+        refresh.Set("k", "new-art!");
+        TestHarness.Check(refresh.TryGet("k", out string replaced) && replaced == "new-art!", "an equal-size image replaces the cached one");
+        TestHarness.Equal(refresh.Bytes, 8L, "an equal-size replace keeps the same byte count");
     }
 }

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using Nightdeck.Core;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -24,6 +25,7 @@ public static class TrayIcon
 
     static NOTIFYICONDATA _nid;
     static IntPtr _icon;
+    static uint _taskbarCreated;
     static HwndSource? _source;
     static Window? _window;
     static PlayerSession? _session;
@@ -72,6 +74,8 @@ public static class TrayIcon
 
     static void AddIcon()
     {
+        if (_taskbarCreated == 0)
+            _taskbarCreated = RegisterWindowMessage("TaskbarCreated");
         if (Enabled || _added || _window == null) return;
         var hwnd = new WindowInteropHelper(_window).Handle;
         if (hwnd == IntPtr.Zero) return;
@@ -121,8 +125,32 @@ public static class TrayIcon
         Shell_NotifyIcon(NIM_MODIFY, ref _nid);
     }
 
+    static void OnTaskbarCreated()
+    {
+        // Explorer restarted and dropped the icon. Add it again; do not delete the one that is already gone.
+        if (_source != null)
+        {
+            _source.RemoveHook(WndProc);
+            _source = null;
+        }
+        _added = false;
+        Enabled = false;
+        if (_icon != IntPtr.Zero)
+        {
+            DestroyIcon(_icon);
+            _icon = IntPtr.Zero;
+        }
+        AddIcon();
+    }
+
     static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (TrayMessages.IsTaskbarCreated(msg, _taskbarCreated))
+        {
+            OnTaskbarCreated();
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (msg != WM_TRAY) return IntPtr.Zero;
         int ev = lParam.ToInt32() & 0xFFFF;
         if (ev is WM_LBUTTONUP or WM_LBUTTONDBLCLK)
@@ -264,6 +292,9 @@ public static class TrayIcon
 
     [DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern uint RegisterWindowMessage(string lpString);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);

@@ -6,8 +6,8 @@ namespace Nightdeck;
 
 public static class SettingsStore
 {
-    /// <summary>NIGHTDECK_CONFIG overrides the path. For testing.</summary>
-    public static string FilePath { get; } = ConfigPath();
+    /// <summary>NIGHTDECK_CONFIG overrides the path. For testing. Read on each call so tests can point at a temp file.</summary>
+    public static string FilePath => ConfigPath();
 
     static string ConfigPath()
     {
@@ -61,9 +61,42 @@ public static class SettingsStore
         return s;
     }
 
+    static readonly object WriteGate = new();
+
     public static void Save(AppSettings s)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        lock (WriteGate)
+            Write(s);
+    }
+
+    static void Write(AppSettings s)
+    {
+        string path = FilePath;
+        string? dir = Path.GetDirectoryName(path);
+        if (string.IsNullOrEmpty(dir)) throw new IOException("settings path has no directory");
+        Directory.CreateDirectory(dir);
+        // Write aside, then replace. A crash or a lock error leaves the previous file in place.
+        string tmp = path + ".tmp";
+        File.WriteAllLines(tmp, Lines(s));
+        File.Move(tmp, path, overwrite: true);
+    }
+
+    /// <summary>False when the disk is locked or not writable. Never throws for those errors.</summary>
+    public static bool TrySave(AppSettings s)
+    {
+        try
+        {
+            Save(s);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    static List<string> Lines(AppSettings s)
+    {
         var lines = new List<string>
         {
             "host = " + s.Host.Trim(),
@@ -89,7 +122,7 @@ public static class SettingsStore
             string value = manual.Trim();
             if (value.Length > 0) lines.Add("manual = " + value);
         }
-        File.WriteAllLines(FilePath, lines);
+        return lines;
     }
 
     static double Num(string value, double fallback)

@@ -15,18 +15,16 @@ namespace Nightdeck;
 
 public partial class ServiceView : UserControl
 {
-    readonly List<Crumb> _trail = [];
+    readonly ServiceTrail _nav = new();
+    readonly List<SavedPage> _pages = [];
     readonly List<Tile> _tiles = [];
     readonly List<Tile> _eager = [];
     readonly HashSet<string> _artBusy = new(StringComparer.Ordinal);
     PlayerSession? _session;
     ServiceEntry? _entry;
-    string _path = "";
-    string _shown = "";
     YtmScreen? _screen;
     int _gen;
     int _artPlan;
-    bool _searching;
     CancellationTokenSource? _searchCts;
     CancellationTokenSource? _artCts;
     bool _opened;
@@ -108,17 +106,15 @@ public partial class ServiceView : UserControl
     {
         _gen++;
         _opened = false;
-        _trail.Clear();
-        _path = "";
-        _searching = false;
-        _shown = _entry?.Title ?? "";
+        _nav.Reset(_entry?.Title ?? "");
+        _pages.Clear();
         _screen = null;
         _tiles.Clear();
         _eager.Clear();
         Page.Children.Clear();
         BackBtn.IsEnabled = false;
         Info.Text = "";
-        RenderCrumbs(_shown);
+        RenderCrumbs(_nav.Title);
     }
 
     async Task LoadAsync(string path)
@@ -130,8 +126,7 @@ public partial class ServiceView : UserControl
         {
             var screen = await _session.Client.GetYtmScreenAsync(path, _entry?.Service);
             if (gen != _gen) return;
-            _path = path;
-            _searching = false;
+            _nav.Replace(path);
             Show(screen, null);
         }
         catch (Exception ex) { Fail(gen, ex.Message); }
@@ -140,18 +135,17 @@ public partial class ServiceView : UserControl
     async Task OpenAsync(string path)
     {
         if (_session == null || path.Length == 0) return;
-        string prev = _path;
-        string prevTitle = _shown;
+        string prevTitle = _nav.Title;
         int gen = ++_gen;
         Info.Text = "Loading…";
         try
         {
             var screen = await _session.Client.GetYtmScreenAsync(path, _entry?.Service);
             if (gen != _gen) return;
-            if (prev.Length > 0 && prev != path)
-                _trail.Add(new Crumb(prev, prevTitle.Length > 0 ? prevTitle : _entry?.Title ?? "Back", _screen, PageScroll.VerticalOffset));
-            _path = path;
-            _searching = false;
+            int before = _nav.Count;
+            _nav.Open(path, prevTitle.Length > 0 ? prevTitle : _entry?.Title ?? "Back");
+            if (_nav.Count > before)
+                _pages.Add(new SavedPage(_screen, PageScroll.VerticalOffset));
             Show(screen, null);
         }
         catch (Exception ex) { Fail(gen, ex.Message); }
@@ -177,14 +171,14 @@ public partial class ServiceView : UserControl
         if (current.Length == 0) current = _entry?.Title ?? "";
         RenderCrumbs(current);
         AddLogo(screen.Icon);
-        BackBtn.IsEnabled = _searching || _trail.Count > 0;
+        BackBtn.IsEnabled = _nav.CanBack;
         bool tracks = screen.Tracks.Count > 0 && screen.Rows.Count == 0;
         if (offset <= 0) PageScroll.ScrollToTop();
         if (screen.Header != null) Page.Children.Add(BuildHeader(screen.Header));
         if (tracks) Page.Children.Add(BuildTrackList(screen.Tracks));
         else
         {
-            bool home = !_searching && _trail.Count == 0;
+            bool home = !_nav.Searching && _nav.Count == 0;
             foreach (var block in BrowseLayout.Blocks(screen, home))
                 Page.Children.Add(BuildBlock(block));
         }
@@ -212,15 +206,15 @@ public partial class ServiceView : UserControl
 
     void RenderCrumbs(string current)
     {
-        _shown = current;
+        _nav.Title = current;
         Crumbs.Children.Clear();
         var parts = new List<(string Label, int Jump)>();
-        if (_trail.Count == 0 && !_searching)
+        if (_nav.Count == 0 && !_nav.Searching)
             parts.Add((current, -1));
         else
         {
-            if (_trail.Count == 0) parts.Add((_entry?.Title ?? current, -1));
-            for (int i = 0; i < _trail.Count; i++) parts.Add((_trail[i].Title, i));
+            if (_nav.Count == 0) parts.Add((_entry?.Title ?? current, -1));
+            for (int i = 0; i < _nav.Count; i++) parts.Add((_nav[i].Title, i));
             parts.Add((current, -2));
         }
         var names = new List<string>(parts.Count);
@@ -256,23 +250,23 @@ public partial class ServiceView : UserControl
     {
         if (index < 0)
         {
-            _trail.Clear();
-            _searching = false;
+            _pages.Clear();
+            _nav.Home();
             _ = LoadAsync(Home);
             return;
         }
-        if (index >= _trail.Count) return;
-        var crumb = _trail[index];
-        _trail.RemoveRange(index, _trail.Count - index);
-        _searching = false;
-        if (crumb.Screen != null)
+        if (!_nav.TryRestore(index, out var frame)) return;
+        SavedPage saved = default;
+        bool have = index < _pages.Count;
+        if (have) saved = _pages[index];
+        if (index < _pages.Count) _pages.RemoveRange(index, _pages.Count - index);
+        if (have && saved.Screen != null)
         {
             _gen++;
-            _path = crumb.Path;
-            Show(crumb.Screen, null, crumb.Offset);
+            Show(saved.Screen, null, saved.Offset);
             return;
         }
-        _ = LoadAsync(crumb.Path);
+        _ = LoadAsync(frame.Path);
     }
 
     const double TileArt = 120;
@@ -787,24 +781,27 @@ public partial class ServiceView : UserControl
 
     void Back_Click(object sender, RoutedEventArgs e)
     {
-        if (_searching)
+        var back = _nav.Back();
+        if (back.Action == ServiceTrail.Action.LeaveSearch)
         {
-            _searching = false;
-            _ = _path.Length > 0 ? LoadAsync(_path) : LoadAsync(Home);
+            _ = LoadAsync(back.Frame.Path.Length > 0 ? back.Frame.Path : Home);
             return;
         }
-        if (_trail.Count == 0) return;
-        var crumb = _trail[^1];
-        _trail.RemoveAt(_trail.Count - 1);
-        if (crumb.Screen != null)
+        if (back.Action != ServiceTrail.Action.Restore) return;
+        SavedPage saved = default;
+        bool have = _pages.Count > 0;
+        if (have)
+        {
+            saved = _pages[^1];
+            _pages.RemoveAt(_pages.Count - 1);
+        }
+        if (have && saved.Screen != null)
         {
             _gen++;
-            _path = crumb.Path;
-            _searching = false;
-            Show(crumb.Screen, null, crumb.Offset);
+            Show(saved.Screen, null, saved.Offset);
             return;
         }
-        _ = LoadAsync(crumb.Path);
+        _ = LoadAsync(back.Frame.Path);
     }
 
     void Search_Key(object sender, KeyEventArgs e)
@@ -823,8 +820,8 @@ public partial class ServiceView : UserControl
         var cts = _searchCts = new CancellationTokenSource();
         int gen = ++_gen;
         Info.Text = "Searching…";
-        _searching = true;
-        BackBtn.IsEnabled = true;
+        _nav.ShowSearch("Search");
+        BackBtn.IsEnabled = _nav.CanBack;
         Page.Children.Clear();
         RenderCrumbs("Search");
         try
@@ -955,7 +952,7 @@ public partial class ServiceView : UserControl
         return block;
     }
 
-    readonly record struct Crumb(string Path, string Title, YtmScreen? Screen = null, double Offset = 0);
+    readonly record struct SavedPage(YtmScreen? Screen, double Offset);
 
     sealed class Tile : INotifyPropertyChanged
     {

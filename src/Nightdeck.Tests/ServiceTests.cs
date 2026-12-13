@@ -415,7 +415,11 @@ static class ServiceTests
         TestHarness.Equal(qobuzPage.Tracks[0].Title, "Example Album", "browse item");
 
         // Links Nightdeck may open in the browser.
-        TestHarness.Check(ServiceSignIn.BrowserLinkAllowed("https://accounts.example.test/o/oauth2/auth"), "https is allowed");
+        TestHarness.Check(ServiceSignIn.BrowserLinkAllowed("https://accounts.google.com/o/oauth2/auth"), "a Google sign-in page is allowed");
+        TestHarness.Check(ServiceSignIn.BrowserLinkAllowed("https://accounts.youtube.com/o/oauth2/auth"), "a YouTube sign-in host is allowed");
+        TestHarness.Check(!ServiceSignIn.BrowserLinkAllowed("https://evil.test/o/oauth2/auth"), "an arbitrary https host is refused");
+        TestHarness.Check(!ServiceSignIn.BrowserLinkAllowed("https://accounts.google.com.evil.test/o/oauth2/auth"), "a lookalike host is refused");
+        TestHarness.Check(!ServiceSignIn.BrowserLinkAllowed("https://user:pass@accounts.google.com/o/oauth2/auth"), "sign-in links with userinfo are refused");
         TestHarness.Check(ServiceSignIn.BrowserLinkAllowed("http://192.0.2.10:80/credentials?service=YTM"), "the player's credentials page is allowed");
         TestHarness.Check(ServiceSignIn.BrowserLinkAllowed("http://192.0.2.10:80/services?ref=1"), "the player's services page is allowed");
         TestHarness.Check(!ServiceSignIn.BrowserLinkAllowed("sovi://redirect?href=https%3A%2F%2Fexample.test"), "sovi is refused");
@@ -450,11 +454,13 @@ static class ServiceTests
 
     static void Login()
     {
-        string? href = ServiceSignIn.HttpsHref("sovi://redirect?href=https%3A%2F%2Faccounts.example.test%2Fo%2Foauth2%2Fauth%3Fclient_id%3Dexample&external=1");
-        TestHarness.Equal(href, "https://accounts.example.test/o/oauth2/auth?client_id=example", "one decode of the Google href");
+        string? href = ServiceSignIn.HttpsHref("sovi://redirect?href=https%3A%2F%2Faccounts.google.com%2Fo%2Foauth2%2Fauth%3Fclient_id%3Dexample&external=1");
+        TestHarness.Equal(href, "https://accounts.google.com/o/oauth2/auth?client_id=example", "one decode of the Google href");
         TestHarness.Check(href != null && !href.StartsWith("sovi:", StringComparison.OrdinalIgnoreCase), "the href is not a sovi URL");
-        string? plus = ServiceSignIn.HttpsHref("sovi://redirect?href=https%3A%2F%2Faccounts.example.test%2Fa+b");
-        TestHarness.Equal(plus, "https://accounts.example.test/a+b", "a plus in the href stays a plus");
+        string? plus = ServiceSignIn.HttpsHref("sovi://redirect?href=https%3A%2F%2Faccounts.google.com%2Fa+b");
+        TestHarness.Equal(plus, "https://accounts.google.com/a+b", "a plus in the href stays a plus");
+        TestHarness.Check(ServiceSignIn.HttpsHref("sovi://redirect?href=" + Uri.EscapeDataString("https://evil.test/phish")) == null, "a non-Google https href is refused");
+        TestHarness.Check(ServiceSignIn.HttpsHref("sovi://redirect?href=" + Uri.EscapeDataString("https://accounts.google.com.evil.test/")) == null, "a lookalike Google host is refused");
         TestHarness.Check(ServiceSignIn.HttpsHref("sovi://redirect?href=" + Uri.EscapeDataString("http://accounts.example.test/")) == null, "http href is refused");
         TestHarness.Check(ServiceSignIn.HttpsHref("sovi://redirect?href=" + Uri.EscapeDataString("sovi://player/credentials")) == null, "a sovi href is refused");
         TestHarness.Check(ServiceSignIn.HttpsHref("sovi://player/credentials") == null, "a bare sovi URL is refused");
@@ -617,7 +623,7 @@ static class ServiceTests
         TestHarness.Equal(calls, 3, "three search attempts");
 
         string google = await ServiceSignIn.PostYoutubeLoginAsync("127.0.0.1", mock.WebPort);
-        TestHarness.Check(google.StartsWith("https://accounts.example.test/", StringComparison.Ordinal), "login returns the https page");
+        TestHarness.Check(google.StartsWith("https://accounts.google.com/", StringComparison.Ordinal), "login returns the Google page");
         TestHarness.Check(!google.Contains("sovi:", StringComparison.OrdinalIgnoreCase), "login never returns sovi");
         TestHarness.Check(mock.YoutubeLoginPosted, "login=Login was posted");
         TestHarness.Check(!google.Contains("password", StringComparison.OrdinalIgnoreCase), "the returned link has no password");

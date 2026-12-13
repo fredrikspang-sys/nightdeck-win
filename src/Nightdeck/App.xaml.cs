@@ -10,6 +10,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        SessionEnding += (_, _) => TrayIcon.RequestQuit();
         DispatcherUnhandledException += (_, args) =>
         {
             _session?.Dispose();

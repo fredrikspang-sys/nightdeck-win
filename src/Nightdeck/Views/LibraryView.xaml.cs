@@ -23,6 +23,11 @@ public partial class LibraryView : UserControl
     int _artGen;
     bool _scrollHooked;
     char _jumpLetter;
+    bool _waitForPlayer;
+    string _retryKey = "";
+    string? _retryQuery;
+    string _retryTitle = "Library";
+    CancellationTokenSource? _loadCts;
     CancellationTokenSource? _artCts;
     const int ArtOutside = 48;
     const int ArtAtOnce = 4;
@@ -36,16 +41,34 @@ public partial class LibraryView : UserControl
     public void Attach(PlayerSession session)
     {
         _session = session;
+        session.Changed += (_, _) =>
+        {
+            if (_session != null && LibraryStart.Retry(_waitForPlayer, _session.Connected))
+                _ = OpenAsync(_retryKey.Length > 0 ? _retryKey : BluOs.LibraryRoot, _retryQuery, _retryTitle, push: false);
+        };
         session.EndpointChanged += (_, _) =>
         {
             _back.Clear();
             _current = null;
             _searchKey = "";
-            _nav++;
+            _waitForPlayer = true;
+            _retryKey = BluOs.LibraryRoot;
+            _retryQuery = null;
+            _retryTitle = "Library";
             Items.ItemsSource = null;
             _ = OpenAsync(BluOs.LibraryRoot, null, "Library", push: false);
         };
         _ = OpenAsync(BluOs.LibraryRoot, null, "Library", push: false);
+    }
+
+    void CancelLoad()
+    {
+        var previous = _loadCts;
+        _loadCts = null;
+        if (previous == null) return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
+        previous.Dispose();
     }
 
     sealed class Level
@@ -55,6 +78,7 @@ public partial class LibraryView : UserControl
         public string Title = "";
         public ObservableCollection<Row> Items = [];
         public BrowsePlace Place = new();
+        public bool Complete;
     }
 
     sealed class Row(BrowseItem item) : INotifyPropertyChanged
@@ -79,24 +103,34 @@ public partial class LibraryView : UserControl
     async Task OpenAsync(string key, string? query, string title, bool push)
     {
         if (_session == null || key.Length == 0) return;
-        if (string.IsNullOrWhiteSpace(_session.Client.Host))
-        {
-            LibStatus.Text = "No player";
-            return;
-        }
-        if (_current != null) Remember();
+        CancelLoad();
         int gen = ++_nav;
         _jumpLetter = '\0';
-        LibStatus.Text = "Loading…";
+        bool hasHost = !string.IsNullOrWhiteSpace(_session.Client.Host);
+        var gate = LibraryStart.OnOpen(hasHost, _session.Connected);
+        if (!gate.Load)
+        {
+            _waitForPlayer = gate.Waiting;
+            _retryKey = key;
+            _retryQuery = query;
+            _retryTitle = title;
+            LibStatus.Text = gate.Status;
+            return;
+        }
+        _waitForPlayer = false;
+        if (_current != null) Remember();
         var level = new Level { Key = key, Query = query, Title = title, Items = [] };
         if (push && _current != null) _back.Push(_current);
         _current = level;
         Show(level);
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
+        var ct = cts.Token;
         try
         {
-            string search = await LibraryList.LoadAsync(_session.Client, key, query, async (batch, _) =>
+            string search = await LibraryList.LoadAsync(_session.Client, key, query, async (batch, token) =>
             {
-                if (gen != _nav) return;
+                if (gen != _nav || token.IsCancellationRequested) return;
                 await Dispatcher.InvokeAsync(() =>
                 {
                     if (gen != _nav || level != _current) return;
@@ -109,15 +143,27 @@ public partial class LibraryView : UserControl
                     LibStatus.Text = CountText(level.Items.Count, done: false);
                     LoadVisibleArt();
                 });
-            });
-            if (gen != _nav) return;
+            }, ct: ct);
+            if (gen != _nav || ct.IsCancellationRequested) return;
+            level.Complete = true;
             if (search.Length > 0) _searchKey = search;
             LibStatus.Text = CountText(level.Items.Count, done: true);
             LoadVisibleArt();
         }
+        catch (OperationCanceledException)
+        {
+            if (gen != _nav) return;
+        }
         catch (Exception ex)
         {
             if (gen != _nav) return;
+            _waitForPlayer = LibraryStart.WaitAfterError(_session.Connected);
+            if (_waitForPlayer)
+            {
+                _retryKey = key;
+                _retryQuery = query;
+                _retryTitle = title;
+            }
             LibStatus.Text = ex.Message;
         }
     }
@@ -127,7 +173,7 @@ public partial class LibraryView : UserControl
         Heading.Text = level.Title.Length == 0 ? "Library" : level.Title;
         Items.ItemsSource = level.Items;
         BackBtn.IsEnabled = _back.Count > 0;
-        LibStatus.Text = CountText(level.Items.Count, done: true);
+        LibStatus.Text = CountText(level.Items.Count, done: level.Complete);
         HookScroll();
     }
 
@@ -262,9 +308,16 @@ public partial class LibraryView : UserControl
     void Back_Click(object sender, RoutedEventArgs e)
     {
         if (_back.Count == 0) return;
+        CancelLoad();
         _nav++;
         _jumpLetter = '\0';
-        _current = _back.Pop();
+        var level = _back.Pop();
+        if (!LibraryList.CanRestore(level.Complete))
+        {
+            _ = OpenAsync(level.Key, level.Query, level.Title, push: false);
+            return;
+        }
+        _current = level;
         Items.IsEnabled = true;
         Show(_current);
         Dispatcher.BeginInvoke(() => Restore(_current), DispatcherPriority.Loaded);

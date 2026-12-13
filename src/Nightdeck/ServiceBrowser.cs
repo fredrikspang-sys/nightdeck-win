@@ -5,7 +5,7 @@ namespace Nightdeck;
 
 /// <summary>
 /// Opens a link in the default browser. sovi:// is never handed to Windows.
-/// https is the Google page from the login redirect. http is only the player's own /credentials or /services page.
+/// https is a Google sign-in host from the login redirect. http is only the player's own /credentials or /services page.
 /// </summary>
 static class ServiceBrowser
 {

@@ -4,7 +4,8 @@ namespace Nightdeck.Core;
 /// BluOS HTTP API used by bluplay 0.3.1. Implementations must be safe to call
 /// while a long-poll is in flight. Query values are encoded like bluplay's urlq
 /// (space as '+', unreserved left as-is). Action paths returned by the player
-/// (playURL, actionURL) are sent as-is, without a second encoding pass.
+/// (playURL, actionURL, nextLink) are not encoded again. Absolute http URLs are
+/// fetched from this player; https is accepted only for artwork.
 /// </summary>
 public interface IBluOsClient : IAsyncDisposable
 {

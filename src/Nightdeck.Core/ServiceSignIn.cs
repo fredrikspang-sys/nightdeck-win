@@ -6,7 +6,7 @@ namespace Nightdeck.Core;
 
 /// <summary>
 /// YouTube Music sign-in posts the player's port-80 Login form and reads the 303 Location.
-/// The Location is sovi://redirect?href=&lt;Google URL&gt;. Only an absolute https href may leave the app.
+/// The Location is sovi://redirect?href=&lt;Google URL&gt;. Only an absolute https URL on a Google host may leave the app.
 /// Nightdeck does not register sovi://, does not ship a Google client id, and does not store tokens.
 /// </summary>
 public static class ServiceSignIn
@@ -37,15 +37,33 @@ public static class ServiceSignIn
 
     const string ServicesFallback = "/services?noheader=1&schemaVersion=36";
 
+    /// <summary>YouTube Music sign-in hosts. A lookalike such as google.com.evil.test does not match.</summary>
+    public static bool GoogleHost(string? host)
+    {
+        host = (host ?? "").Trim().TrimEnd('.').ToLowerInvariant();
+        if (host.Length == 0 || host.AsSpan().IndexOfAny([':', '/', '\\', '@', ' ']) >= 0) return false;
+        return HostIs(host, "google.com")
+            || HostIs(host, "youtube.com")
+            || HostIs(host, "youtubekids.com")
+            || HostIs(host, "googleapis.com")
+            || HostIs(host, "gstatic.com")
+            || HostIs(host, "googleusercontent.com");
+    }
+
+    static bool HostIs(string host, string root)
+        => host.Equals(root, StringComparison.Ordinal) || host.EndsWith("." + root, StringComparison.Ordinal);
+
     /// <summary>
-    /// Links Nightdeck may hand to the default browser: any https page (the Google sign-in),
+    /// Links Nightdeck may hand to the default browser: https on a Google sign-in host,
     /// and the player's own http /credentials or /services page. sovi:// is never allowed.
     /// </summary>
     public static bool BrowserLinkAllowed(string? url)
     {
         if (string.IsNullOrWhiteSpace(url)) return false;
-        if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return true;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttp) return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.UserInfo.Length > 0) return false;
+        if (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return GoogleHost(uri.IdnHost);
+        if (uri.Scheme != Uri.UriSchemeHttp) return false;
         return uri.AbsolutePath is "/credentials" or "/services" && uri.Query.Length > 1;
     }
 
@@ -93,8 +111,8 @@ public static class ServiceSignIn
     }
 
     /// <summary>
-    /// Decodes sovi://redirect?href=. Returns the href only when it is an absolute https URL.
-    /// sovi://, http://, and anything else return null. This never returns a sovi URL.
+    /// Decodes sovi://redirect?href=. Returns the href only when it is an absolute https URL
+    /// on a Google host. sovi://, http://, and any other host return null.
     /// </summary>
     public static string? HttpsHref(string? location)
     {
@@ -110,6 +128,7 @@ public static class ServiceSignIn
         if (!href.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return null;
         if (!Uri.TryCreate(href, UriKind.Absolute, out var uri)) return null;
         if (!string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase) || uri.Host.Length == 0) return null;
+        if (uri.UserInfo.Length > 0 || !GoogleHost(uri.IdnHost)) return null;
         return href;
     }
 

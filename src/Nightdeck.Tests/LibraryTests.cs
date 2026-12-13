@@ -13,6 +13,7 @@ static class LibraryTests
         Order();
         Nav();
         Complete().GetAwaiter().GetResult();
+        Cancel().GetAwaiter().GetResult();
     }
 
     static string Seq(params int[] n) => string.Join(",", n);
@@ -171,5 +172,40 @@ static class LibraryTests
 
         var composers = await LibraryList.CollectAsync(client, root.Items.First(i => i.Text == "Composers").BrowseKey);
         TestHarness.Check(composers.Count >= 8, "composers load complete");
+    }
+
+    static async Task Cancel()
+    {
+        var client = new FakeClient();
+        int calls = 0;
+        using var cts = new CancellationTokenSource();
+        client.Browse = (key, _, ct) =>
+        {
+            calls++;
+            ct.ThrowIfCancellationRequested();
+            if (calls == 4) cts.Cancel();
+            if (key == "root")
+            {
+                return Task.FromResult(new BrowseResult
+                {
+                    Type = "sections",
+                    SearchKey = "LocalMusic:Search",
+                    Items = [new BrowseItem { Type = "section", Text = "A", Text2 = "3", BrowseKey = "letterA" }],
+                });
+            }
+            return Task.FromResult(new BrowseResult
+            {
+                Items = [new BrowseItem { Type = "album", Text = "Album " + calls }],
+                NextKey = "page-" + calls,
+            });
+        };
+        bool cancelled = false;
+        try
+        {
+            await LibraryList.LoadAsync(client, "root", null, (_, _) => Task.CompletedTask, ct: cts.Token);
+        }
+        catch (OperationCanceledException) { cancelled = true; }
+        TestHarness.Check(cancelled, "a cancelled library load stops");
+        TestHarness.Check(calls < 20, "cancel does not keep crawling (got " + calls + ")");
     }
 }
