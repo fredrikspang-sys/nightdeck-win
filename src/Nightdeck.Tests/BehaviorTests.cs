@@ -13,6 +13,7 @@ static class BehaviorTests
         LibraryGate();
         Tray();
         Settings();
+        FormatHold();
     }
 
     static void Covers()
@@ -190,5 +191,49 @@ static class BehaviorTests
             }
             catch { /* the temp dir is best-effort */ }
         }
+    }
+
+    static void FormatHold()
+    {
+        var playing = new PlayerStatus
+        {
+            Ok = true,
+            State = "stream",
+            Title = "Night",
+            Artist = "Ada",
+            Song = 2,
+            PlaylistId = "7",
+            SongId = "YTM:tracks/abc",
+            File = "YTM:tracks/abc",
+            StreamUrl = "https://music.youtube/a",
+            Format = "AAC 256 kb/s",
+            Secs = 10,
+            Volume = 20,
+        };
+
+        var seek = playing with { Format = "", Secs = 48, Volume = 11, Artist = "Ada Z" };
+        var kept = PlayerStatus.KeepFormat(playing, seek);
+        TestHarness.Equal(kept.Format, "AAC 256 kb/s", "same-track seek keeps the format");
+        TestHarness.Equal(kept.Secs, 48, "seek position still updates");
+        TestHarness.Equal(kept.Volume, 11, "volume still updates");
+        TestHarness.Equal(kept.Artist, "Ada Z", "the incoming status is kept");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { State = "pause", Format = "" }).Format, "AAC 256 kb/s", "pause on the same track keeps the format");
+
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { Format = "FLAC 16/44.1" }).Format, "FLAC 16/44.1", "a new format replaces the old one");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { Song = 3, Format = "MP3 320" }).Format, "MP3 320", "a new track takes its own format");
+
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { Song = 3, Format = "" }).Format, "", "a different song does not keep the format");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { Title = "Day", Format = "" }).Format, "", "a different title does not keep the format");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { PlaylistId = "8", Format = "" }).Format, "", "a different playlist does not keep the format");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { SongId = "YTM:tracks/xyz", Format = "" }).Format, "", "a different song id does not keep the format");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { File = "YTM:tracks/xyz", Format = "" }).Format, "", "a different file does not keep the format");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { StreamUrl = "https://music.youtube/b", Format = "" }).Format, "", "a different stream does not keep the format");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { State = "stop", Format = "" }).Format, "", "stop does not keep the format");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, playing with { State = "", Format = "" }).Format, "", "an empty state does not keep the format");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing, new PlayerStatus { Ok = false, Song = -1 }).Format, "", "an empty status does not keep the format");
+        TestHarness.Equal(PlayerStatus.KeepFormat(playing with { State = "stop" }, playing with { State = "play", Format = "" }).Format, "", "play after stop does not keep the old format");
+
+        var blank = playing with { Format = "" };
+        TestHarness.Equal(PlayerStatus.KeepFormat(blank, blank with { Secs = 3 }).Format, "", "an empty format stays empty when there was nothing to keep");
     }
 }

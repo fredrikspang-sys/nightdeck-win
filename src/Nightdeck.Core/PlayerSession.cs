@@ -680,6 +680,8 @@ public sealed class PlayerSession : IDisposable
 
     void ApplyStatus(PlayerStatus st)
     {
+        // BluOS clears streamFormat while seeking the same track.
+        st = PlayerStatus.KeepFormat(Status, st);
         string previousPid = Status.PlaylistId;
         Status = st;
         _secs = st.Secs;
