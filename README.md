@@ -4,7 +4,7 @@ Nightdeck is a small native Windows player for BluOS players on your LAN. It use
 
 ## Screenshots
 
-![Now playing](docs/now-playing.png)
+![Local Files](docs/now-playing.png)
 
 ![Streaming](docs/streaming.png)
 
