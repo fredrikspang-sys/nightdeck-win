@@ -31,6 +31,7 @@ public partial class MainWindow : Window
         Now.Attach(session);
         Library.Attach(session);
         Queue.Attach(session);
+        LocalFiles.Attach(session);
         Playlists.Attach(session);
         Streaming.Attach(session);
         Settings.Attach(session);
@@ -59,8 +60,8 @@ public partial class MainWindow : Window
 
     void RefreshChrome()
     {
-        var st = _session.Status;
-        Title = st.Title.Length == 0 ? "Nightdeck" : "Nightdeck — " + st.Title;
+        string title = _session.ShownTitle;
+        Title = title.Length == 0 ? "Nightdeck" : "Nightdeck — " + title;
         string endpoint = _session.Client.Host + ":" + _session.Client.Port;
         if (!_session.Connected) Conn.Text = "Not connected";
         else
@@ -275,9 +276,28 @@ public partial class MainWindow : Window
         FillRows(list);
     }
 
+    void Window_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
+        _session.AddLocalFiles(files);
+        e.Handled = true;
+    }
+
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+        if (!e.Handled && e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            LocalFilesView.PromptAndAdd(this, _session);
+            e.Handled = true;
+            return;
+        }
         if (!e.Handled && e.Key is (Key.Up or Key.Down) && _session.Connected && ArrowsAreFree(e.OriginalSource as DependencyObject))
         {
             _ = _session.StepVolumeAsync(e.Key == Key.Up ? 1 : -1);

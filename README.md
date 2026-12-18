@@ -26,6 +26,8 @@ There is also a [macOS version](https://github.com/fredrikspang-sys/nightdeck).
 - Streaming services with the same sectioned home as the official BluOS app (View all, More)
 - Settings → Add service… (or Sign in) opens the player's Music Services page in a browser; the BluOS app is not required
 - Settings → Music library: add or remove the player's network shares and reindex. BluOS sends share passwords unencrypted on the local network. Nightdeck does not store them
+- Local files play from their own queue under Local Files; add them with Ctrl+O, the Add files button, or by dropping them on the window
+- The local queue exists only in Nightdeck, so other BluOS apps only see the song that is playing, and the computer must be awake with Nightdeck open
 
 ## Build
 

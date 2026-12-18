@@ -145,6 +145,57 @@
     <Setter Property="Width" Value="48"/>
     <Setter Property="Height" Value="40"/>
     <Setter Property="Margin" Value="0,0,6,6"/>
+    <Setter Property="BorderBrush" Value="#FF4A505E"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Bd" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="6" Padding="{TemplateBinding Padding}">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#FF363B46" Offset="0"/>
+                <GradientStop Color="#FF22262E" Offset="1"/>
+              </LinearGradientBrush>
+            </Border.Background>
+            <Border.Effect>
+              <DropShadowEffect Color="Black" Direction="270" ShadowDepth="1.5" BlurRadius="3" Opacity="0.5"/>
+            </Border.Effect>
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bd" Property="Background">
+                <Setter.Value>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#FF404652" Offset="0"/>
+                    <GradientStop Color="#FF2A2F39" Offset="1"/>
+                  </LinearGradientBrush>
+                </Setter.Value>
+              </Setter>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Bd" Property="Background">
+                <Setter.Value>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#FF1E2229" Offset="0"/>
+                    <GradientStop Color="#FF2A2E38" Offset="1"/>
+                  </LinearGradientBrush>
+                </Setter.Value>
+              </Setter>
+              <Setter TargetName="Bd" Property="Effect" Value="{x:Null}"/>
+              <Setter TargetName="Bd" Property="RenderTransform">
+                <Setter.Value>
+                  <TranslateTransform Y="1"/>
+                </Setter.Value>
+              </Setter>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <Style TargetType="ToolTip">
     <Setter Property="FontFamily" Value="Segoe UI"/>

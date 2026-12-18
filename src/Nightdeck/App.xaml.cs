@@ -38,6 +38,7 @@ public partial class App : Application
         _smtc?.Dispose();
         TrayIcon.Remove();
         _session?.Dispose();
+        Nightdeck.Core.LocalFileServer.Shared.Stop();
         base.OnExit(e);
     }
 }

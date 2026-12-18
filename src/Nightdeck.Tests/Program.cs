@@ -37,6 +37,8 @@ static class Program
         CacheTests.Run();
         BehaviorTests.Run();
         SessionTests.Run();
+        LocalFileTests.Run();
+        LocalQueueTests.Run();
         if (TestHarness.Failed != 0)
         {
             Console.WriteLine(TestHarness.Failed + " failed");

@@ -118,7 +118,8 @@ public static class TrayIcon
     {
         if (!_added || _session == null) return;
         var st = _session.Status;
-        string tip = st.Title.Length == 0 ? "Nightdeck" : st.Artist.Length == 0 ? st.Title : st.Title + " — " + st.Artist;
+        string title = _session.ShownTitle;
+        string tip = title.Length == 0 ? "Nightdeck" : st.Artist.Length == 0 ? title : title + " — " + st.Artist;
         if (tip.Length > 127) tip = tip[..127];
         _nid.szTip = tip;
         _nid.uFlags = NIF_TIP;

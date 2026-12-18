@@ -45,6 +45,9 @@ public sealed class PlayerSession : IDisposable
     public IBluOsClient Client { get; }
     public AppSettings Settings { get; }
     public SleepFade Sleep { get; } = new();
+    /// <summary>Nightdeck's own queue of local files, separate from the player's queue.</summary>
+    public LocalQueue LocalQueue { get; } = new();
+    readonly LocalFileServer _localServer = LocalFileServer.Shared;
 
     public PlayerStatus Status { get; private set; } = new() { Ok = false, Song = -1 };
     public PlayQueue Queue { get; private set; } = new();
@@ -107,6 +110,12 @@ public sealed class PlayerSession : IDisposable
     }
 
     public string RepeatLabel => BluOs.RepeatName(PendingRepeat ?? Status.Repeat);
+
+    /// <summary>Title to show. A local file stream without tags carries no title, so use its file name.</summary>
+    public string ShownTitle => Status.Title.Length > 0 ? Status.Title : LocalQueue.HighlightedTitle ?? "";
+
+    /// <summary>Seeking is disabled while a local file plays, because /Play?seek would leave it for the player's queue.</summary>
+    public bool CanSeek => Status.CanSeek && LocalQueue.Highlighted == null;
 
     /// <summary>True when a stop click should be sent. Disabled while disconnected or already stopped.</summary>
     public bool CanStop => Connected && PendingStop != true && (PendingPlaying == true || Status.State != "stop");
@@ -340,8 +349,57 @@ public sealed class PlayerSession : IDisposable
         }
     }
 
-    public Task NextAsync() => Run(() => Client.SkipAsync(_life.Token));
-    public Task PreviousAsync() => Run(() => Client.BackAsync(_life.Token));
+    public Task NextAsync() => StepLocal(1) ?? Run(() => Client.SkipAsync(_life.Token));
+    public Task PreviousAsync() => StepLocal(-1) ?? Run(() => Client.BackAsync(_life.Token));
+
+    Task? StepLocal(int delta)
+    {
+        if (!LocalQueue.IsActive) return null;
+        return LocalQueue.Neighbor(delta) is Guid id ? PlayLocalAsync(id) : Task.CompletedTask;
+    }
+
+    public void AddLocalFiles(IEnumerable<string> paths)
+    {
+        Guid? first = LocalQueue.Add(paths);
+        Raise();
+        if (first is Guid id) _ = PlayLocalAsync(id);
+    }
+
+    /// <summary>Serve a local queue row from this PC and ask the player to play it.</summary>
+    public Task PlayLocalAsync(Guid id)
+    {
+        string? path = LocalQueue.PathOf(id);
+        if (!Connected || string.IsNullOrEmpty(path)) return Task.CompletedTask;
+        LocalQueue.Start(id);
+        Raise();
+        return RunFree(async () =>
+        {
+            string? address = LocalAddress.Reaching(Client.Host);
+            if (string.IsNullOrEmpty(address)) throw new BluOsException("Could not determine local network address.");
+            var served = _localServer.Serve(path, address);
+            if (LocalQueue.Current != id) return null;
+            LocalQueue.Started(served.Token);
+            await Client.SendPathAsync(served.PlayPath, _life.Token).ConfigureAwait(false);
+            return null;
+        });
+    }
+
+    public void RemoveLocalFiles(IEnumerable<Guid> ids)
+    {
+        LocalQueue.Remove(ids);
+        Raise();
+    }
+
+    public void MoveLocalFile(int fromIndex, int toIndex)
+    {
+        if (LocalQueue.Move(fromIndex, toIndex)) Raise();
+    }
+
+    public void ClearLocalFiles()
+    {
+        LocalQueue.Clear();
+        Raise();
+    }
 
     public Task StopAsync() => Run(async () =>
     {
@@ -359,7 +417,7 @@ public sealed class PlayerSession : IDisposable
         }
     });
 
-    public Task SeekToAsync(int seconds) => Run(() => Client.SeekAsync(Math.Max(0, seconds), _life.Token), after: () =>
+    public Task SeekToAsync(int seconds) => !CanSeek ? Task.CompletedTask : Run(() => Client.SeekAsync(Math.Max(0, seconds), _life.Token), after: () =>
     {
         _secs = Math.Max(0, seconds);
         _secsAt = DateTime.UtcNow;
@@ -444,12 +502,16 @@ public sealed class PlayerSession : IDisposable
         EnsureSleepLoop();
     });
 
-    public Task PlayQueueSongAsync(int id) => RunFree(async () =>
+    public Task PlayQueueSongAsync(int id)
     {
-        await EnsureQueueCurrent().ConfigureAwait(false);
-        await Client.PlaySongAsync(id, _life.Token).ConfigureAwait(false);
-        return null;
-    });
+        LocalQueue.Deactivate();
+        return RunFree(async () =>
+        {
+            await EnsureQueueCurrent().ConfigureAwait(false);
+            await Client.PlaySongAsync(id, _life.Token).ConfigureAwait(false);
+            return null;
+        });
+    }
 
     public Task RemoveFromQueueAsync(int id) => Run(async () =>
     {
@@ -465,29 +527,41 @@ public sealed class PlayerSession : IDisposable
 
     public Task ClearQueueAsync() => Run(() => Client.ClearQueueAsync(_life.Token), refreshQueue: true);
 
-    public Task AddBrowseItemAsync(BrowseItem item, bool playNow) => RunFree(async () =>
+    public Task AddBrowseItemAsync(BrowseItem item, bool playNow)
     {
-        int n = await Client.AddItemAsync(item, playNow, _life.Token).ConfigureAwait(false);
-        return n == 0 ? "Nothing to add" : playNow ? "Playing" : "Added to queue";
-    }, refreshQueue: true);
+        if (playNow) LocalQueue.Deactivate();
+        return RunFree(async () =>
+        {
+            int n = await Client.AddItemAsync(item, playNow, _life.Token).ConfigureAwait(false);
+            return n == 0 ? "Nothing to add" : playNow ? "Playing" : "Added to queue";
+        }, refreshQueue: true);
+    }
 
     public Task<IReadOnlyList<Preset>> PresetsAsync() => Client.GetPresetsAsync(_life.Token);
-    public Task PlayPresetAsync(string id) => RunFree(async () =>
+    public Task PlayPresetAsync(string id)
     {
-        await Client.PlayPresetAsync(id, _life.Token).ConfigureAwait(false);
-        return null;
-    }, refreshQueue: true);
+        LocalQueue.Deactivate();
+        return RunFree(async () =>
+        {
+            await Client.PlayPresetAsync(id, _life.Token).ConfigureAwait(false);
+            return null;
+        }, refreshQueue: true);
+    }
     public Task SavePlaylistAsync(string name) => Run(async () =>
     {
         int n = await Client.SavePlaylistAsync(name, _life.Token).ConfigureAwait(false);
         Message = "Saved playlist '" + name + "' (" + n + " tracks)";
     });
     public Task<IReadOnlyList<BrowseItem>> PlaylistsAsync() => Client.ListPlaylistsAsync(_life.Token);
-    public Task LoadPlaylistAsync(BrowseItem item) => RunFree(async () =>
+    public Task LoadPlaylistAsync(BrowseItem item)
     {
-        await Client.SendPathAsync(item.PlayUrl, _life.Token).ConfigureAwait(false);
-        return null;
-    }, refreshQueue: true);
+        LocalQueue.Deactivate();
+        return RunFree(async () =>
+        {
+            await Client.SendPathAsync(item.PlayUrl, _life.Token).ConfigureAwait(false);
+            return null;
+        }, refreshQueue: true);
+    }
     public Task DeletePlaylistAsync(BrowseItem item) => Run(async () =>
     {
         string? url = await DeleteUrlAsync(item, _life.Token).ConfigureAwait(false);
@@ -688,6 +762,12 @@ public sealed class PlayerSession : IDisposable
         _secsAt = DateTime.UtcNow;
         bool opened = !Connected;
         Connected = true;
+        var localStep = LocalQueue.Update(st.StreamUrl, st.Song, st.PlaylistId, st.State, st.Secs, st.TotalSeconds);
+        if (localStep is { } step)
+        {
+            if (step.IsStop) _ = StopAsync();
+            else _ = PlayLocalAsync(step.NextId);
+        }
         if (opened)
         {
             _ = RefreshGroupAsync();
@@ -943,6 +1023,7 @@ public sealed class PlayerSession : IDisposable
     public async Task<bool> PlayPathAsync(string path, string uiService = "")
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
+        LocalQueue.Deactivate();
         SetMessage(StatusBar.Starting);
         bool ok = false;
         await RunFree(async () =>

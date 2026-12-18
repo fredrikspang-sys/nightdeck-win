@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Nightdeck.Core;
@@ -21,6 +23,7 @@ public partial class NowPlayingView : UserControl
     int? _wantVol;
     double _seekOrigin;
     Window? _host;
+    bool _playPulse;
 
     public NowPlayingView()
     {
@@ -89,7 +92,7 @@ public partial class NowPlayingView : UserControl
         if (_session == null || _seeking) return;
         var st = _session.Status;
         Elapsed.Text = BluOs.FormatSeconds(_session.DisplaySeconds);
-        if (!st.CanSeek) return;
+        if (st.TotalSeconds <= 0) return;
         SetSeek(Math.Clamp(_session.DisplaySeconds, 0, Seek.Maximum));
     }
 
@@ -97,7 +100,8 @@ public partial class NowPlayingView : UserControl
     {
         if (_session == null) return;
         var st = _session.Status;
-        TitleText.Text = st.Title.Length == 0 ? "—" : st.Title;
+        string title = _session.ShownTitle;
+        TitleText.Text = title.Length == 0 ? "—" : title;
         bool ytm = _session.YtmTrack;
         LoveBtn.Visibility = ytm ? Visibility.Visible : Visibility.Collapsed;
         if (ytm)
@@ -116,7 +120,7 @@ public partial class NowPlayingView : UserControl
             : st.Format;
         SetLine(FormatText, format);
         bool playing = _session.PendingPlaying ?? st.IsPlaying;
-        SetGlyph(PlayBtn, playing ? "\uE769" : "\uE768", playing ? "Pause" : "Play");
+        SetPlayGlyph(playing);
         bool shuffle = _session.PendingShuffle ?? st.Shuffle;
         SetGlyph(ShuffleBtn, "\uE8B1", shuffle ? "Shuffle on" : "Shuffle");
         SetActive(ShuffleBtn, shuffle);
@@ -161,12 +165,13 @@ public partial class NowPlayingView : UserControl
         if (!editing)
             Vol.Value = Math.Clamp(shownVol < 0 ? 0 : shownVol, 0, 100);
 
-        Seek.IsEnabled = st.CanSeek;
-        Seek.Maximum = st.CanSeek ? st.TotalSeconds : 1;
-        Duration.Text = st.CanSeek ? BluOs.FormatSeconds(st.TotalSeconds) : "—";
+        bool hasDuration = st.TotalSeconds > 0;
+        Seek.IsEnabled = _session.CanSeek;
+        Seek.Maximum = hasDuration ? st.TotalSeconds : 1;
+        Duration.Text = hasDuration ? BluOs.FormatSeconds(st.TotalSeconds) : "—";
         if (!_seeking)
         {
-            SetSeek(st.CanSeek ? Math.Clamp(_session.DisplaySeconds, 0, Seek.Maximum) : 0);
+            SetSeek(hasDuration ? Math.Clamp(_session.DisplaySeconds, 0, Seek.Maximum) : 0);
             Elapsed.Text = BluOs.FormatSeconds(_session.DisplaySeconds);
         }
 
@@ -188,6 +193,33 @@ public partial class NowPlayingView : UserControl
             var bmp = CoverFor(snap.Key, snap.Bytes);
             if (bmp != null) Cover.Source = bmp;
             if (!SmtcController.IsActive) _session.ReleaseCover(snap.Bytes);
+        }
+    }
+
+    void SetPlayGlyph(bool playing)
+    {
+        string glyph = playing ? "\uE769" : "\uE768";
+        string label = playing ? "Pause" : "Play";
+        if (PlayGlyph.Text != glyph) PlayGlyph.Text = glyph;
+        if (!Equals(PlayBtn.ToolTip, label)) PlayBtn.ToolTip = label;
+        if (AutomationProperties.GetName(PlayBtn) != label) AutomationProperties.SetName(PlayBtn, label);
+        if (_playPulse == playing) return;
+        _playPulse = playing;
+        PlayGlyph.SetResourceReference(ForegroundProperty, playing ? "AccentBrush" : "TextBrush");
+        if (playing)
+        {
+            var anim = new DoubleAnimation(1.0, 0.55, new Duration(TimeSpan.FromMilliseconds(900)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+            };
+            PlayGlyph.BeginAnimation(OpacityProperty, anim);
+        }
+        else
+        {
+            PlayGlyph.BeginAnimation(OpacityProperty, null);
+            PlayGlyph.Opacity = 1.0;
         }
     }
 
@@ -235,7 +267,7 @@ public partial class NowPlayingView : UserControl
         if (!_seeking) return;
         _seeking = false;
         _seekOrigin = Seek.Value;
-        if (_session == null || !_session.Status.CanSeek || _suppressSeek) return;
+        if (_session == null || !_session.CanSeek || _suppressSeek) return;
         _ = _session.SeekToAsync((int)Seek.Value);
     }
 
@@ -247,7 +279,7 @@ public partial class NowPlayingView : UserControl
 
     void CommitKeyboardSeek()
     {
-        if (_seeking || _session == null || !_session.Status.CanSeek) return;
+        if (_seeking || _session == null || !_session.CanSeek) return;
         if (Math.Abs(Seek.Value - _seekOrigin) < 0.5) return;
         _seekOrigin = Seek.Value;
         _ = _session.SeekToAsync((int)Seek.Value);

@@ -30,7 +30,9 @@
                  Visibility="Collapsed"/>
       <TextBlock x:Name="FormatText" Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
     </StackPanel>
-    <Grid Grid.Row="2" Margin="0,16,0,0">
+    <Border Grid.Row="2" Margin="-18,16,-18,-16" Padding="18,12"
+            Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0">
+    <Grid>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
@@ -71,10 +73,13 @@
           </Grid.ColumnDefinitions>
           <Button Content="&#xE892;" Click="Prev_Click" Style="{StaticResource TransportButton}" Margin="0,0,0,6"
                   ToolTip="Prev" AutomationProperties.Name="Prev"/>
-          <Button x:Name="PlayBtn" Grid.Column="2" Content="&#xE768;" Click="Play_Click" Style="{StaticResource TransportButton}"
+          <Button x:Name="PlayBtn" Grid.Column="2" Click="Play_Click" Style="{StaticResource TransportButton}"
                   Margin="0,0,0,6" HorizontalAlignment="Center"
                   ToolTip="Play" AutomationProperties.Name="Play"
-                  BorderBrush="{StaticResource AccentBrush}"/>
+                  BorderBrush="{StaticResource AccentBrush}">
+            <TextBlock x:Name="PlayGlyph" FontFamily="Segoe MDL2 Assets" FontSize="20" Text="&#xE768;"
+                       VerticalAlignment="Center" HorizontalAlignment="Center"/>
+          </Button>
           <Button x:Name="StopBtn" Grid.Column="4" Content="&#xE71A;" Click="Stop_Click" Style="{StaticResource TransportButton}"
                   Margin="0,0,0,6" HorizontalAlignment="Center"
                   ToolTip="Stop" AutomationProperties.Name="Stop" IsEnabled="False"/>
@@ -131,5 +136,6 @@
       </Grid>
 
     </Grid>
+    </Border>
   </Grid>
 </UserControl>
