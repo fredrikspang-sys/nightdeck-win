@@ -762,7 +762,7 @@ public sealed class PlayerSession : IDisposable
         _secsAt = DateTime.UtcNow;
         bool opened = !Connected;
         Connected = true;
-        var localStep = LocalQueue.Update(st.StreamUrl, st.Song, st.PlaylistId, st.State, st.Secs, st.TotalSeconds);
+        var localStep = LocalQueue.Update(st.StreamUrl, st.Song, st.PlaylistId, st.State, st.Secs, st.TotalSeconds, repeat: PendingRepeat ?? st.Repeat);
         if (localStep is { } step)
         {
             if (step.IsStop) _ = StopAsync();

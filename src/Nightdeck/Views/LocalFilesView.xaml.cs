@@ -15,6 +15,7 @@ public partial class LocalFilesView : UserControl
     readonly List<Row> _rows = [];
     PlayerSession? _session;
     int _ver = -1;
+    readonly Dictionary<string, string> _durations = new(StringComparer.OrdinalIgnoreCase);
 
     public LocalFilesView() => InitializeComponent();
 
@@ -43,6 +44,18 @@ public partial class LocalFilesView : UserControl
     {
         public Guid Id { get; init; }
         public string Name { get; init; } = "";
+        public string Path { get; init; } = "";
+        string _duration = "";
+        public string Duration
+        {
+            get => _duration;
+            set
+            {
+                if (_duration == value) return;
+                _duration = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Duration)));
+            }
+        }
         bool _current;
         public bool Current
         {
@@ -71,12 +84,13 @@ public partial class LocalFilesView : UserControl
 
             _rows.Clear();
             foreach (var item in q.Items)
-                _rows.Add(new Row { Id = item.Id, Name = item.DisplayName, Current = item.Id == highlighted });
+                _rows.Add(new Row { Id = item.Id, Name = item.DisplayName, Path = item.Path, Current = item.Id == highlighted });
 
             Files.ItemsSource = null;
             Files.ItemsSource = _rows;
             foreach (var row in _rows)
                 if (selected.Contains(row.Id)) Files.SelectedItems.Add(row);
+            _ = LoadDurationsAsync(_rows.ToList());
         }
         else
         {
@@ -87,8 +101,25 @@ public partial class LocalFilesView : UserControl
         LStatus.Text = _rows.Count == 0 ? "" : _rows.Count == 1 ? "1 local file" : _rows.Count + " local files";
     }
 
-    Row? Selected() => Files.SelectedItem as Row;
+    /// <summary>Fills in durations off the UI thread; rows already read are served from the cache.</summary>
+    async Task LoadDurationsAsync(List<Row> rows)
+    {
+        var missing = new List<Row>();
+        foreach (var row in rows)
+        {
+            if (_durations.TryGetValue(row.Path, out var known)) row.Duration = known;
+            else missing.Add(row);
+        }
+        if (missing.Count == 0) return;
+        var read = await Task.Run(() => missing.Select(r => (Row: r, Text: AudioDuration.Read(r.Path))).ToList());
+        foreach (var (row, text) in read)
+        {
+            _durations[row.Path] = text;
+            row.Duration = text;
+        }
+    }
 
+    Row? Selected() => Files.SelectedItem as Row;
     void Add_Click(object sender, RoutedEventArgs e)
     {
         if (_session == null) return;

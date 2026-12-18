@@ -262,7 +262,7 @@ public sealed class LocalQueue
 
     /// <summary>Feed each player status. Returns what to do next, if the local track ended.</summary>
     public LocalQueueStep? Update(string streamUrl, int song, string playlistId, string state,
-                                  int secs, int totalSeconds, DateTime? now = null)
+                                  int secs, int totalSeconds, DateTime? now = null, int repeat = BluOs.RepeatOff)
     {
         DateTime ts = now ?? DateTime.UtcNow;
         bool isPlaying = state is "play" or "stream";
@@ -291,7 +291,7 @@ public sealed class LocalQueue
                 }
                 else if (isStop)
                 {
-                    if (EndedLocked(secs)) return AdvanceLocked(playerMovedOn: false);
+                    if (EndedLocked(secs)) return AdvanceLocked(playerMovedOn: false, repeat);
                     DeactivateLocked();
                 }
                 return null;
@@ -299,7 +299,7 @@ public sealed class LocalQueue
             // Before our stream shows up, the player still reports what played before.
             if (!_seen) return null;
             // The player left our stream. Near the end, it finished the track and moved on to its own queue.
-            if (NearEndLocked(ts)) return AdvanceLocked(playerMovedOn: !isStop);
+            if (NearEndLocked(ts)) return AdvanceLocked(playerMovedOn: !isStop, repeat);
             bool markChanged = song != _markSong || !string.Equals(pid, _markPlaylistId, StringComparison.Ordinal);
             if (isPlaying || isConnecting || markChanged)
             {
@@ -308,7 +308,7 @@ public sealed class LocalQueue
             }
             if (isStop)
             {
-                if (EndedLocked(_seconds)) return AdvanceLocked(playerMovedOn: false);
+                if (EndedLocked(_seconds)) return AdvanceLocked(playerMovedOn: false, repeat);
                 DeactivateLocked();
             }
             return null;
@@ -327,8 +327,9 @@ public sealed class LocalQueue
     bool EndedLocked(int secs)
         => _total > 0 ? secs >= _total - 3 : _seconds > 0 && secs >= _seconds - 3;
 
-    /// <summary>Next local row. After the last one, stop the player if it moved on to its own queue.</summary>
-    LocalQueueStep? AdvanceLocked(bool playerMovedOn)
+    /// <summary>Next local row. Repeat track plays the same row again, and repeat queue starts over
+    /// after the last row. Otherwise, after the last one, stop the player if it moved on to its own queue.</summary>
+    LocalQueueStep? AdvanceLocked(bool playerMovedOn, int repeat)
     {
         if (_current == null)
         {
@@ -336,6 +337,17 @@ public sealed class LocalQueue
             return playerMovedOn ? LocalQueueStep.Stop() : null;
         }
         int idx = _items.FindIndex(i => i.Id == _current.Value);
+        if (idx >= 0 && repeat == BluOs.RepeatTrack)
+        {
+            StartLocked(_current.Value);
+            return LocalQueueStep.Play(_current.Value);
+        }
+        if (idx >= 0 && idx + 1 >= _items.Count && repeat == BluOs.RepeatQueue && _items.Count > 0)
+        {
+            Guid first = _items[0].Id;
+            StartLocked(first);
+            return LocalQueueStep.Play(first);
+        }
         if (idx < 0 || idx + 1 >= _items.Count)
         {
             DeactivateLocked();

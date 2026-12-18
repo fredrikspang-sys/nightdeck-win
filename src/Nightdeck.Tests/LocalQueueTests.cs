@@ -12,6 +12,7 @@ static class LocalQueueTests
         TestStopWhenLastLocalTrackEndsAndPlayerMovesOn();
         TestStopEarlyAndExternalTakeoverDeactivate();
         TestSessionTitleSeekAndDeactivation();
+        TestRepeatRestartsLocalTrack();
     }
 
     static string TempDir()
@@ -193,6 +194,73 @@ static class LocalQueueTests
             status = status with { Title = "Tagged Track Title", Album = "Tagged Album" };
             session.LocalQueue.Deactivate();
             TestHarness.Check(session.CanSeek, "CanSeek returns true after local queue deactivates");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+    static void TestRepeatRestartsLocalTrack()
+    {
+        string dir = TempDir();
+        try
+        {
+            string a = Path.Combine(dir, "only.wav");
+            string b = Path.Combine(dir, "second.wav");
+            File.WriteAllBytes(a, [1]);
+            File.WriteAllBytes(b, [2]);
+            DateTime t0 = new(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+
+            foreach (int repeat in new[] { BluOs.RepeatTrack, BluOs.RepeatQueue })
+            {
+                var q = new LocalQueue();
+                Guid only = q.Add([a])!.Value;
+                q.Start(only);
+                q.Started("tokOnly");
+                q.Update("http://127.0.0.1:9999/tokOnly/only.wav", 1, "5", "play", 98, 100, t0, repeat);
+                var step = q.Update("http://other/yt-next", 2, "5", "play", 0, 180, t0.AddSeconds(2), repeat);
+                TestHarness.Check(step.HasValue && !step.Value.IsStop && step.Value.NextId == only, "repeat " + repeat + " restarts the only local track instead of YouTube");
+                TestHarness.Equal(q.Highlighted, only, "repeat " + repeat + " keeps the local track highlighted");
+            }
+
+            // Repeat track replays the current track even when another local track follows.
+            {
+                var q = new LocalQueue();
+                Guid first = q.Add([a, b])!.Value;
+                q.Start(first);
+                q.Started("tokA");
+                q.Update("http://127.0.0.1:9999/tokA/only.wav", 1, "5", "play", 98, 100, t0, BluOs.RepeatTrack);
+                var step = q.Update("http://other/yt-next", 2, "5", "play", 0, 180, t0.AddSeconds(2), BluOs.RepeatTrack);
+                TestHarness.Check(step.HasValue && !step.Value.IsStop && step.Value.NextId == first, "repeat track replays the current local track");
+            }
+
+            // Repeat queue goes to the next local track, and from the last track back to the first.
+            {
+                var q = new LocalQueue();
+                Guid first = q.Add([a, b])!.Value;
+                Guid second = q.Items[1].Id;
+                q.Start(first);
+                q.Started("tokA");
+                q.Update("http://127.0.0.1:9999/tokA/only.wav", 1, "5", "play", 98, 100, t0, BluOs.RepeatQueue);
+                var step = q.Update("http://other/yt-next", 2, "5", "play", 0, 180, t0.AddSeconds(2), BluOs.RepeatQueue);
+                TestHarness.Check(step.HasValue && !step.Value.IsStop && step.Value.NextId == second, "repeat queue advances to next local track");
+
+                q.Started("tokB");
+                q.Update("http://127.0.0.1:9999/tokB/second.wav", 1, "5", "play", 98, 100, t0.AddSeconds(3), BluOs.RepeatQueue);
+                step = q.Update("http://other/yt-next", 2, "5", "play", 0, 180, t0.AddSeconds(5), BluOs.RepeatQueue);
+                TestHarness.Check(step.HasValue && !step.Value.IsStop && step.Value.NextId == first, "repeat queue returns to first local track after the last");
+            }
+
+            // Repeat off still stops after the last local track.
+            {
+                var q = new LocalQueue();
+                Guid only = q.Add([a])!.Value;
+                q.Start(only);
+                q.Started("tokOnly");
+                q.Update("http://127.0.0.1:9999/tokOnly/only.wav", 1, "5", "play", 98, 100, t0, BluOs.RepeatOff);
+                var step = q.Update("http://other/yt-next", 2, "5", "play", 0, 180, t0.AddSeconds(2), BluOs.RepeatOff);
+                TestHarness.Check(step.HasValue && step.Value.IsStop, "repeat off stops after the last local track");
+            }
         }
         finally
         {

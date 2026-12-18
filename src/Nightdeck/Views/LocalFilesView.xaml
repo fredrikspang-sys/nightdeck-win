@@ -39,7 +39,7 @@
                            ToolTip="Playing" AutomationProperties.Name="Playing">
                   <TextBlock.Style>
                     <Style TargetType="TextBlock">
-                      <Setter Property="Visibility" Value="Collapsed"/>
+                      <Setter Property="Visibility" Value="Hidden"/>
                       <Style.Triggers>
                         <DataTrigger Binding="{Binding Current}" Value="True">
                           <Setter Property="Visibility" Value="Visible"/>
@@ -48,6 +48,8 @@
                     </Style>
                   </TextBlock.Style>
                 </TextBlock>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding Duration}" Foreground="{StaticResource MutedBrush}"
+                           VerticalAlignment="Center" Margin="8,0,0,0" AutomationProperties.Name="Duration"/>
                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                   <TextBlock.Style>
                     <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">

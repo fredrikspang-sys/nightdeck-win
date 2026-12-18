@@ -13,7 +13,35 @@
       <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
         <Border x:Name="CoverFrame" Width="100" Height="100"
                 Background="{StaticResource SurfaceBrush}" CornerRadius="4">
+          <Grid>
+          <Viewbox x:Name="CoverPlaceholder" Stretch="Uniform" IsHitTestVisible="False">
+            <Canvas Width="1024" Height="1024">
+              <Path Fill="#FF8A7560">
+                <Path.Data>
+                  <CombinedGeometry GeometryCombineMode="Exclude">
+                    <CombinedGeometry.Geometry1>
+                      <PathGeometry Figures="M448.2,287.8 A94.4,94.4 0 0 0 305.5,368.9 L305.5,655.1 A94.4,94.4 0 0 0 448.2,736.2 L688.5,593.1 A94.4,94.4 0 0 0 688.5,430.9 Z"/>
+                    </CombinedGeometry.Geometry1>
+                    <CombinedGeometry.Geometry2>
+                      <EllipseGeometry Center="211.1,512" RadiusX="236" RadiusY="236"/>
+                    </CombinedGeometry.Geometry2>
+                  </CombinedGeometry>
+                </Path.Data>
+              </Path>
+            </Canvas>
+            <Viewbox.Style>
+              <Style TargetType="Viewbox">
+                <Setter Property="Visibility" Value="Collapsed"/>
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Source, ElementName=Cover}" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Visible"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Viewbox.Style>
+          </Viewbox>
           <Image x:Name="Cover" Stretch="Uniform"/>
+          </Grid>
         </Border>
       </Viewbox>
     </Grid>
